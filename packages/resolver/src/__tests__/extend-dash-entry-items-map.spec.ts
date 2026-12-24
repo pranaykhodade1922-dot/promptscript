@@ -131,6 +131,22 @@ describe('a dash entry of @extend over a field `items`', () => {
       expect(value).toEqual({ items: ['first', 'second', { base: 'keep' }] });
     });
 
+    it.each([
+      ['a list', 'items: ["own"]', ['first', 'own', { base: 'keep' }]],
+      ['an entry and a list', '- "e"\n  items: ["own"]', ['first', 'e', 'own', { base: 'keep' }]],
+      ['a list with a map', 'items: [{ k: 1 }]', ['first', { base: 'keep' }, { k: 1 }]],
+      ['a list with `!`', 'items!: ["own"]', ['own']],
+    ])('or not, for %s after an entry', async (_name, body, items) => {
+      const { value, places } = await resolve({
+        'project.prs': block(MAP) + first + extend(body),
+      });
+
+      expect(value).toEqual({ items });
+      if (JSON.stringify(items).includes('keep')) expect(places['keep']).toBe('project.prs:5');
+      if (items.includes('own'))
+        expect(places['own']).toBe(`project.prs:${body.includes('- ') ? 14 : 13}`);
+    });
+
     it('of a written list', async () => {
       const { value } = await resolve({
         'project.prs': block('{ items: ["l", { base: "keep" }] }') + first,

@@ -1898,7 +1898,8 @@ take its place.
 
 Outside `@skills`, a dash entry of an `@extend` with a path goes to the field `items` of its target.
 When `items` is a map, or a list which ends with its only map, the entries go in front of that map,
-if the `@extend` has no `"""` text. A list or a string written as `items` replaces a map.
+if the `@extend` has no `"""` text. A list or a string written as `items` replaces a map. A list
+without maps over a list which ends with its only map also goes in front of that map.
 
 ### Replacing Regular Block Fields
 

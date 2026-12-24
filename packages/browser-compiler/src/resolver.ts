@@ -1731,8 +1731,11 @@ export class BrowserResolver {
       extContent.type === 'ObjectContent'
     ) {
       const target = existing as Record<string, Value>;
-      return mergeWithEntries(target, extContent, (fields) =>
-        mergeExtendFields(target, fields, replacementKeys, extContent.loc)
+      return mergeWithEntries(
+        target,
+        extContent,
+        (fields) => mergeExtendFields(target, fields, replacementKeys, extContent.loc),
+        replacementKeys
       );
     }
 

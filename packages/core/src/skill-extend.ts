@@ -66,22 +66,28 @@ export function hasLastItemsMap(content: BlockContent, path: readonly string[]):
 /**
  * Merge the object of an `@extend` into a plain value, its dash entries included. Two `items`
  * maps are merged as always, and the entries go in front of the result. Entries without a field
- * `items` go in front of the map at the end of `items` in the target.
+ * `items` go in front of the map at the end of `items` in the target. A list without maps does
+ * the same when the target has a list, but it replaces a map.
  *
  * @param merge - Merges the fields into the target
+ * @param replaced - The names with a `!`, when lists are joined to the lists of the target
  * @returns what `merge` returns, or the map with the entries
  * @internal Shared by the resolvers.
  */
 export function mergeWithEntries<T extends Value | undefined>(
   target: Value | undefined,
   ext: ObjectContent,
-  merge: (fields: Record<string, Value>) => T
+  merge: (fields: Record<string, Value>) => T,
+  replaced?: ReadonlySet<string>
 ): T {
   const items = isRecord(target) ? target['items'] : undefined;
   const last = lastItemsMap(items);
-  if (ext.listItems && last && !Object.hasOwn(ext.properties, 'items')) {
-    const joined = uniqueConcat([...last.entries, ...ext.listItems], [last.map]);
-    return { ...(merge(ext.properties) as Record<string, Value>), items: joined } as unknown as T;
+  const { items: added, ...rest } = plainFields(ext);
+  const isEntries = ext.listItems && !Object.hasOwn(ext.properties, 'items');
+  const isListOverList = replaced && !replaced.has('items') && Array.isArray(items);
+  if (last && Array.isArray(added) && !added.some(objectFields) && (isEntries || isListOverList)) {
+    const joined = uniqueConcat([...last.entries, ...added], [last.map]);
+    return { ...(merge(rest) as Record<string, Value>), items: joined } as unknown as T;
   }
   if (!ext.listItems || !objectFields(items) || !objectFields(ext.properties['items'])) {
     return merge(plainFields(ext));

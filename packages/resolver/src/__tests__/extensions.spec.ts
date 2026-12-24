@@ -9,6 +9,9 @@ import type {
   MixedContent,
   Value,
   Logger,
+  ArrayValueNode,
+  FieldEntry,
+  ObjectValueNode,
 } from '@promptscript/core';
 import { applyExtends } from '../extensions.js';
 import { IMPORT_MARKER_PREFIX } from '../imports.js';
@@ -322,8 +325,10 @@ describe('applyExtends', () => {
       const block = applyExtends(ast).blocks[0]!;
       expect((block.content as ObjectContent).properties['a']).toEqual({ items: expected });
       if (!extension.includes('@extend') && !extension.includes('own')) {
-        const items = (block.canonicalBody!.entries[0] as any).value.fields[0].value;
-        expect(items.elements.at(-1).value.fields.map((f: any) => f.loc.line)).toEqual([3, 4]);
+        const entry = block.canonicalBody!.entries[0] as FieldEntry;
+        const items = (entry.value as ObjectValueNode).fields[0]!.value as ArrayValueNode;
+        const map = items.elements.at(-1)!.value as ObjectValueNode;
+        expect(map.fields.map((field) => field.loc.line)).toEqual([3, 4]);
       }
     });
 

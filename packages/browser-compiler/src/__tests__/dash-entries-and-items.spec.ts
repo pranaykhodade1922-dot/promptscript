@@ -97,20 +97,9 @@ describe('a dash entry of @extend over a field `items`', () => {
     const { canonicalAst, errors } = await new BrowserResolver({ fs }).resolve('project.prs');
     expect(errors).toEqual([]);
 
-    const places: Record<string, string> = {};
-    const collect = (node: ValueNode): void => {
-      if (node.type === 'ObjectValueNode') node.fields.forEach((field) => collect(field.value));
-      else if (node.type === 'ArrayValueNode') node.elements.forEach((item) => collect(item.value));
-      else if (node.type === 'ScalarValueNode') {
-        places[String(node.value)] = `${node.loc.file}:${node.loc.line}`;
-      }
-    };
     const block = canonicalAst!.blocks.find((candidate) => candidate.name === 'standards')!;
-    for (const entry of block.body.entries) {
-      if (entry.type === 'FieldEntry' && entry.name === 'a') collect(entry.value);
-    }
     const properties = 'properties' in block.content ? block.content.properties : {};
-    return { value: properties['a'], places };
+    return { value: properties['a'], places: placesOf(block.body) };
   }
 
   it.each([

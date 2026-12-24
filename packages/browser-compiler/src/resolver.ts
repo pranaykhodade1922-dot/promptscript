@@ -16,9 +16,11 @@ import {
   CircularDependencyError,
   deepMerge,
   mergeSkillField,
-  hasLastItemsMap,
+  contentToMerge,
   mergeWithEntries,
-  plainFields,
+  mergeContentIntoValue,
+  mergeAuxiliaryContent,
+  extractValue,
   mergeExtendFields,
   stepIntoValue,
   assertEntryTexts,
@@ -39,7 +41,6 @@ import {
   blockBodyToContent,
   consumeInlineUses,
   getInlineUses,
-  isTextContent,
   appendText,
   INHERITANCE_MERGE_POLICY,
   mergeBlockCollections,
@@ -65,7 +66,6 @@ import {
   resolveAgentTargetPath,
   SKILL_REPLACE_PROPERTY_NAMES,
   type TemplateContext,
-  authoredFields,
   mergeMixedIntoSkillValue,
   keepsText,
   isNodeOfType,
@@ -1381,7 +1381,7 @@ export class BrowserResolver {
             path.length === 2 && SKILL_APPEND_PROPERTIES.has(path[1]!)
           )
         : undefined;
-    const newContent = this.contentToMerge(ext, block.content, path, skillContext);
+    const newContent = contentToMerge(ext, block.content, path, skillContext);
     // A list for a property of a skill has the rules of the property
     const isSkillList = list !== undefined && path.length === 2;
     const extContent: BlockContent = isSkillList
@@ -1409,22 +1409,6 @@ export class BrowserResolver {
         path
       ),
     };
-  }
-
-  /**
-   * The content which an `@extend` with a path merges. The parser stores a dash entry as `items`,
-   * the same as a written list. In front of a map it is set apart, as a written list replaces it.
-   */
-  private contentToMerge(
-    ext: ExtendBlock,
-    base: BlockContent,
-    path: string[],
-    skillContext: boolean
-  ): BlockContent {
-    if (skillContext) return path.length === 1 ? withoutResolverKeys(ext.content) : ext.content;
-    return ext.content.type === 'ObjectContent' && hasLastItemsMap(base, path)
-      ? prepareBlockContentForMerge(ext.canonicalBody, ext.content)
-      : ext.content;
   }
 
   private mergeSkillsBlockContent(target: BlockContent, ext: BlockContent): BlockContent {
@@ -1461,7 +1445,7 @@ export class BrowserResolver {
     return {
       ...target,
       properties,
-      ...this.mergeAuxiliaryContent(target, ext),
+      ...mergeAuxiliaryContent(target, ext),
     };
   }
 
@@ -1624,9 +1608,9 @@ export class BrowserResolver {
     const merged =
       (isNodeOfType(existing, 'MixedContent')
         ? mergeFieldsOf(ext.properties)
-        : mergeWithEntries(existing, ext, mergeFieldsOf)) ?? this.extractValue(ext);
+        : mergeWithEntries(existing, ext, mergeFieldsOf)) ?? extractValue(ext);
     if (!isNodeOfType(existing, 'MixedContent')) return merged;
-    const auxiliary = this.mergeAuxiliaryContent(existing, ext);
+    const auxiliary = mergeAuxiliaryContent(existing, ext);
     return { ...(merged as Record<string, Value>), ...auxiliary } as unknown as Value;
   }
 
@@ -1635,7 +1619,7 @@ export class BrowserResolver {
    */
   private buildPathValue(path: string[], extContent: BlockContent): Value {
     if (path.length === 0) {
-      return this.extractValue(extContent);
+      return extractValue(extContent);
     }
 
     const result: Record<string, Value> = {};
@@ -1652,28 +1636,10 @@ export class BrowserResolver {
 
     const lastKey = path[path.length - 1];
     if (lastKey) {
-      current[lastKey] = this.extractValue(extContent);
+      current[lastKey] = extractValue(extContent);
     }
 
     return result;
-  }
-
-  /**
-   * Extract a Value from BlockContent.
-   */
-  private extractValue(content: BlockContent): Value {
-    switch (content.type) {
-      case 'TextContent':
-        return content.value;
-      case 'ObjectContent':
-        return deepClone(plainFields(content));
-      case 'ArrayContent':
-        return deepClone(content.elements);
-      case 'MixedContent':
-        return content.text || content.listItems || content.inlineUses
-          ? (deepClone(content) as unknown as Value)
-          : deepClone(content.properties);
-    }
   }
 
   /**
@@ -1686,7 +1652,7 @@ export class BrowserResolver {
     skillContext: boolean = false
   ): Value {
     if (existing === undefined) {
-      return this.extractValue(extContent);
+      return extractValue(extContent);
     }
     if (keepsText(existing, extContent)) {
       return existing;
@@ -1700,84 +1666,7 @@ export class BrowserResolver {
       return this.mergeSkillValue(existing, extContent);
     }
 
-    const existingMixed = isNodeOfType(existing, 'MixedContent') ? existing : undefined;
-    if (existingMixed && extContent.type === 'ObjectContent') {
-      return {
-        ...(deepClone(existingMixed) as unknown as MixedContent),
-        properties: mergeExtendFields(
-          existingMixed.properties,
-          extContent.properties,
-          replacementKeys,
-          extContent.loc
-        ),
-        ...this.mergeAuxiliaryContent(existingMixed, extContent),
-      } as unknown as Value;
-    }
-    if (existingMixed && extContent.type === 'TextContent') {
-      return {
-        ...(deepClone(existingMixed) as unknown as MixedContent),
-        text: appendText(existingMixed.text, deepClone(extContent)),
-      } as unknown as Value;
-    }
-
-    if (Array.isArray(existing) && extContent.type === 'ArrayContent') {
-      return uniqueConcat(existing, extContent.elements);
-    }
-
-    if (
-      typeof existing === 'object' &&
-      existing !== null &&
-      !Array.isArray(existing) &&
-      extContent.type === 'ObjectContent'
-    ) {
-      const target = existing as Record<string, Value>;
-      return mergeWithEntries(
-        target,
-        extContent,
-        (fields) => mergeExtendFields(target, fields, replacementKeys, extContent.loc),
-        replacementKeys
-      );
-    }
-
-    if (
-      typeof existing === 'object' &&
-      existing !== null &&
-      !Array.isArray(existing) &&
-      extContent.type === 'MixedContent'
-    ) {
-      // A text, a placeholder or a type name has no fields of an author
-      const targetProperties = authoredFields(existing) ?? {};
-      const targetText = existingMixed?.text ?? (isTextContent(existing) ? existing : undefined);
-      const text = extContent.text ? appendText(targetText, extContent.text) : targetText;
-      const properties = mergeExtendFields(
-        targetProperties,
-        extContent.properties,
-        replacementKeys,
-        extContent.loc
-      );
-      if (!existingMixed && !text && !extContent.listItems && !extContent.inlineUses) {
-        return properties;
-      }
-      return {
-        ...deepClone(extContent),
-        ...(text ? { text } : {}),
-        properties,
-        ...this.mergeAuxiliaryContent(
-          existingMixed ?? {
-            type: 'ObjectContent',
-            properties: targetProperties,
-            loc: extContent.loc,
-          },
-          extContent
-        ),
-      } as unknown as Value;
-    }
-
-    if (isTextContent(existing) && extContent.type === 'TextContent') {
-      return appendText(existing, extContent);
-    }
-
-    return this.extractValue(extContent);
+    return mergeContentIntoValue(existing, extContent, replacementKeys);
   }
 
   /**
@@ -1846,24 +1735,6 @@ export class BrowserResolver {
   /**
    * Merge two BlockContent objects for extensions.
    */
-  private mergeAuxiliaryContent(
-    target: ObjectContent | MixedContent,
-    ext: ObjectContent | MixedContent
-  ): Pick<ObjectContent, 'listItems' | 'inlineUses'> {
-    const listItems =
-      target.listItems || ext.listItems
-        ? uniqueConcat(target.listItems ?? [], ext.listItems ?? [])
-        : undefined;
-    const inlineUses =
-      target.inlineUses || ext.inlineUses
-        ? uniqueConcat(target.inlineUses ?? [], ext.inlineUses ?? [])
-        : undefined;
-    return {
-      ...(listItems ? { listItems } : {}),
-      ...(inlineUses ? { inlineUses } : {}),
-    };
-  }
-
   private mergeExtendContent(
     target: BlockContent,
     ext: BlockContent,
@@ -1882,7 +1753,7 @@ export class BrowserResolver {
               replacementKeys,
               ext.loc
             ),
-            ...this.mergeAuxiliaryContent(target as ObjectContent, ext),
+            ...mergeAuxiliaryContent(target as ObjectContent, ext),
           } as ObjectContent;
         case 'ArrayContent':
           return {
@@ -1901,7 +1772,7 @@ export class BrowserResolver {
               replacementKeys,
               ext.loc
             ),
-            ...this.mergeAuxiliaryContent(targetMixed, ext),
+            ...mergeAuxiliaryContent(targetMixed, ext),
           } as MixedContent;
         }
       }
@@ -1912,7 +1783,7 @@ export class BrowserResolver {
         type: 'MixedContent',
         text: ext,
         properties: (target as ObjectContent).properties,
-        ...this.mergeAuxiliaryContent(target, {
+        ...mergeAuxiliaryContent(target, {
           type: 'ObjectContent',
           properties: {},
           loc: ext.loc,
@@ -1926,7 +1797,7 @@ export class BrowserResolver {
         type: 'MixedContent',
         text: target,
         properties: ext.properties,
-        ...this.mergeAuxiliaryContent(
+        ...mergeAuxiliaryContent(
           {
             type: 'ObjectContent',
             properties: {},
@@ -1951,7 +1822,7 @@ export class BrowserResolver {
       return {
         ...mixed,
         properties: mergeExtendFields(mixed.properties, ext.properties, replacementKeys, ext.loc),
-        ...this.mergeAuxiliaryContent(mixed, ext),
+        ...mergeAuxiliaryContent(mixed, ext),
       };
     }
 
@@ -1959,7 +1830,7 @@ export class BrowserResolver {
       return {
         ...ext,
         properties: mergeExtendFields(target.properties, ext.properties, replacementKeys, ext.loc),
-        ...this.mergeAuxiliaryContent(target, ext),
+        ...mergeAuxiliaryContent(target, ext),
       };
     }
 

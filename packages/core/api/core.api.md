@@ -587,6 +587,9 @@ export interface ContentRulesPolicy extends BasePolicyDefinition {
     match?: PromptPolicyMatch;
 }
 
+// @internal
+export function contentToMerge(ext: Pick<ExtendBlock, 'content' | 'canonicalBody'>, base: BlockContent, path: readonly string[], skillContext: boolean): BlockContent;
+
 // @public
 export const CONTEXTUAL_DIRECTIVES: readonly ["@header"];
 
@@ -1269,6 +1272,9 @@ export interface ExtendOperation extends CanonicalNode {
 // @public
 export function extractPromptDefinitions(program: ProgramInput): PromptExtraction;
 
+// @internal
+export function extractValue(content: BlockContent): Value;
+
 // @public
 export type FactoryHooksFile = 'hooks.json' | 'settings.json';
 
@@ -1520,9 +1526,6 @@ export interface GuardRequiresOptions {
 
 // @public
 export function hashPromptBundle(bundle: object): string;
-
-// @internal
-export function hasLastItemsMap(content: BlockContent, path: readonly string[]): boolean;
 
 // @public
 export const HOOK_CAPABILITIES: {
@@ -3135,10 +3138,16 @@ export interface MaxExperimentWeightPolicy extends BasePolicyDefinition {
 }
 
 // @internal
+export function mergeAuxiliaryContent(target: ObjectContent | MixedContent, ext: ObjectContent | MixedContent): Pick<ObjectContent, 'listItems' | 'inlineUses'>;
+
+// @internal
 export function mergeBlockCollections(base: readonly Block[], incoming: readonly Block[], policy: BlockCollectionMergePolicy): Block[];
 
 // @internal
 export function mergeBlockContent(base: BlockContent, incoming: BlockContent, policy: BlockMergePolicy): BlockContent;
+
+// @internal
+export function mergeContentIntoValue(existing: Value, extContent: BlockContent, replacementKeys: ReadonlySet<string>): Value;
 
 // @internal
 export function mergeExtendFields(target: Record<string, Value>, ext: Record<string, Value>, replacementKeys: ReadonlySet<string>, source: SourceLocation): Record<string, Value>;

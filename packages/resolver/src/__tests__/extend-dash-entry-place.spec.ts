@@ -1,47 +1,13 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import type { ObjectContent, ValueNode } from '@promptscript/core';
+import { describe, expect, it } from 'vitest';
+import type { ObjectContent } from '@promptscript/core';
 import { parseOrThrow } from '@promptscript/parser';
 import { applyExtends } from '../extensions.js';
-import { Resolver } from '../resolver.js';
+import { usePlaces } from './resolved-places.js';
 
 const META = '@meta { id: "t" syntax: "1.6.0" }\n';
-const directories: string[] = [];
-
-afterAll(() => {
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-/** The file and line of each string of the resolved project, by its value. */
-async function places(files: Record<string, string>): Promise<Record<string, string>> {
-  const root = mkdtempSync(join(tmpdir(), 'promptscript-entry-places-'));
-  directories.push(root);
-  for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(root, name), content);
-  }
-  const resolver = new Resolver({ registryPath: root, projectRoot: root, localPath: root });
-  const { canonicalAst, errors } = await resolver.resolve(join(root, 'project.prs'));
-  expect(errors).toEqual([]);
-
-  const found: Record<string, string> = {};
-  const collect = (node: ValueNode): void => {
-    if (node.type === 'ObjectValueNode') node.fields.forEach((field) => collect(field.value));
-    else if (node.type === 'ArrayValueNode') node.elements.forEach((item) => collect(item.value));
-    else if (node.type === 'ScalarValueNode') {
-      found[String(node.value)] = `${basename(node.loc.file)}:${node.loc.line}`;
-    }
-  };
-  for (const block of canonicalAst!.blocks) {
-    for (const entry of block.body.entries) {
-      if (entry.type === 'FieldEntry') collect(entry.value);
-    }
-  }
-  return found;
-}
+const resolvePlaces = usePlaces();
+const places = async (files: Record<string, string>): Promise<Record<string, string>> =>
+  (await resolvePlaces(files)).places;
 
 const statement = (path: string): string => `@extend ${path} {
   - "entry"
@@ -173,16 +139,11 @@ describe('an empty list or map written over an `items` map', () => {
     ['- "entry"\n  items: []', ['entry']],
     ['- "entry"\n  items: {}', ['entry', { base: 'B' }]],
   ])('resolves %j', async (body, expected) => {
-    const root = mkdtempSync(join(tmpdir(), 'promptscript-empty-items-'));
-    directories.push(root);
     const source = `${META}@standards {\n  a: { items: { base: "B" } }\n}\n@extend standards.a {\n  ${body}\n}\n`;
-    writeFileSync(join(root, 'project.prs'), source);
-    const resolver = new Resolver({ registryPath: root, projectRoot: root, localPath: root });
 
-    const { canonicalAst, errors } = await resolver.resolve(join(root, 'project.prs'));
+    const { canonicalAst } = await resolvePlaces({ 'project.prs': source });
 
-    expect(errors).toEqual([]);
-    const content = canonicalAst!.blocks[0]!.content as ObjectContent;
+    const content = canonicalAst.blocks[0]!.content as ObjectContent;
     expect(content.properties['a']).toEqual({ items: expected });
   });
 });

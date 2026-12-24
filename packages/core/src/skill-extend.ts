@@ -1,7 +1,9 @@
+import { prepareBlockContentForMerge } from './canonical-ast.js';
 import type { Logger } from './logger.js';
 import { normalizePath } from './skill-references.js';
 import type {
   BlockContent,
+  ExtendBlock,
   MixedContent,
   ObjectContent,
   SourceLocation,
@@ -51,16 +53,30 @@ function lastItemsMap(items: unknown): { entries: Value[]; map: Value } | undefi
   return { entries: list.slice(0, -1), map: last! };
 }
 
-/**
- * Whether the value at `path` of a block is an object whose `items` ends with a map. Only then
- * the dash entries of an `@extend` are set apart from a written list, as they keep that map.
- *
- * @internal Shared by the resolvers.
- */
-export function hasLastItemsMap(content: BlockContent, path: readonly string[]): boolean {
+/** Whether the value at `path` of a block is an object whose `items` ends with a map. */
+function hasLastItemsMap(content: BlockContent, path: readonly string[]): boolean {
   let value: unknown = content;
   for (const key of path) value = authoredFields(value)?.[key];
   return lastItemsMap(objectFields(value)?.['items']) !== undefined;
+}
+
+/**
+ * The content which an `@extend` with a path merges. The parser stores a dash entry as `items`,
+ * the same as a written list. In front of a map it is set apart, as a written list replaces it.
+ *
+ * @param base - The content of the block which is extended
+ * @internal Shared by the resolvers.
+ */
+export function contentToMerge(
+  ext: Pick<ExtendBlock, 'content' | 'canonicalBody'>,
+  base: BlockContent,
+  path: readonly string[],
+  skillContext: boolean
+): BlockContent {
+  if (skillContext) return path.length === 1 ? withoutResolverKeys(ext.content) : ext.content;
+  return ext.content.type === 'ObjectContent' && hasLastItemsMap(base, path)
+    ? prepareBlockContentForMerge(ext.canonicalBody, ext.content)
+    : ext.content;
 }
 
 /**

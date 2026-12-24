@@ -1,48 +1,24 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import type { ObjectContent, Value, ValueNode } from '@promptscript/core';
-import { Resolver } from '../resolver.js';
+import { describe, expect, it } from 'vitest';
+import type { ObjectContent, Value } from '@promptscript/core';
+import { usePlaces } from './resolved-places.js';
 
 const META = '@meta { id: "t" syntax: "1.6.0" }\n';
 const MAP = '{\n    items: {\n      base: "keep"\n    }\n  }';
-const directories: string[] = [];
-
-afterAll(() => {
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+const resolvePlaces = usePlaces();
 
 const block = (value: string): string => `@standards {\n  a: ${value}\n}\n`;
 const extend = (body: string): string => `@extend standards.a {\n  ${body}\n}\n`;
 
-/** The value of `standards.a`, and the file and line of each string in it. */
+/** The value of `standards.a`, and the file and line of each string of the project. */
 async function resolve(
   files: Record<string, string>
 ): Promise<{ value: Value | undefined; places: Record<string, string> }> {
-  const root = mkdtempSync(join(tmpdir(), 'promptscript-items-map-'));
-  directories.push(root);
-  for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(root, name), content.startsWith('@meta') ? content : META + content);
-  }
-  const resolver = new Resolver({ registryPath: root, projectRoot: root, localPath: root });
-  const { canonicalAst, errors } = await resolver.resolve(join(root, 'project.prs'));
-  expect(errors).toEqual([]);
-
-  const places: Record<string, string> = {};
-  const collect = (node: ValueNode): void => {
-    if (node.type === 'ObjectValueNode') node.fields.forEach((field) => collect(field.value));
-    else if (node.type === 'ArrayValueNode') node.elements.forEach((item) => collect(item.value));
-    else if (node.type === 'ScalarValueNode') {
-      places[String(node.value)] = `${basename(node.loc.file)}:${node.loc.line}`;
-    }
-  };
-  const standards = canonicalAst!.blocks.find(({ name }) => name === 'standards')!;
-  for (const entry of standards.body.entries) {
-    if (entry.type === 'FieldEntry' && entry.name === 'a') collect(entry.value);
-  }
+  const sources = Object.entries(files).map(([name, content]) => [
+    name,
+    content.startsWith('@meta') ? content : META + content,
+  ]);
+  const { canonicalAst, places } = await resolvePlaces(Object.fromEntries(sources));
+  const standards = canonicalAst.blocks.find(({ name }) => name === 'standards')!;
   return { value: (standards.content as ObjectContent).properties['a'], places };
 }
 

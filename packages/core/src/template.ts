@@ -271,12 +271,24 @@ function interpolateNodeParts(node: ValueNode, ctx: TemplateContext): ValueNode 
     ...item,
     value: interpolateNodeParts(item.value, ctx),
   });
-  if (node.type === 'ObjectValueNode') return { ...node, fields: node.fields.map(fill) };
+  if (node.type === 'ObjectValueNode') {
+    const fields = node.fields.map((field) => fillDefault(fill(field), ctx));
+    return { ...node, fields };
+  }
   if (node.type === 'ArrayValueNode') return { ...node, elements: node.elements.map(fill) };
   const parts = node.loc[TEXT_PARTS];
   if (!parts) return placeFilledScalar(node, ctx);
   const filled = parts.map((part) => interpolatePart(part, ctx));
   return { ...node, loc: { ...node.loc, [TEXT_PARTS]: filled } };
+}
+
+/** Fill the default of a field, which is not a part of the value of its object. */
+function fillDefault<T extends { readonly defaultValue?: ValueNode }>(
+  field: T,
+  ctx: TemplateContext
+): T {
+  if (!field.defaultValue) return field;
+  return { ...field, defaultValue: interpolateCanonicalValue(field.defaultValue, ctx) };
 }
 
 /** Remember what parameters filled in a string or a bare variable. */
@@ -412,13 +424,7 @@ function interpolateBlockBody(
       return { ...entry, text: interpolateText(entry.text, ctx) };
     }
     if (entry.type === 'FieldEntry') {
-      return {
-        ...entry,
-        value: interpolateCanonicalValue(entry.value, ctx),
-        ...(entry.defaultValue
-          ? { defaultValue: interpolateCanonicalValue(entry.defaultValue, ctx) }
-          : {}),
-      };
+      return fillDefault({ ...entry, value: interpolateCanonicalValue(entry.value, ctx) }, ctx);
     }
     if (entry.type === 'ListEntry') {
       return { ...entry, value: interpolateCanonicalValue(entry.value, ctx) };
@@ -456,10 +462,7 @@ function interpolateOverrideReplacement(
 
   return {
     ...replacement,
-    value: reconcileValueNode(
-      replacement.value,
-      interpolateValue(valueNodeToValue(replacement.value), ctx)
-    ),
+    value: interpolateCanonicalValue(replacement.value, ctx),
   };
 }
 

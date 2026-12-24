@@ -91,10 +91,12 @@ export async function inspectCommand(skillName: string, options: InspectOptions)
         ? ['(all replace)']
         : [];
     const composedFrom = Array.isArray(skill['__composedFrom']) ? skill['__composedFrom'] : null;
+    // A skill which is a text has only its position
+    const declaredAt = isTextContent(skillValue) ? skillValue.loc : skillsBlock.loc;
     const baseSource =
       typeof skill['__baseSource'] === 'string'
         ? skill['__baseSource']
-        : (skillsBlock.loc?.file ?? '<unknown>');
+        : (declaredAt?.file ?? '<unknown>');
 
     if (isJson) {
       outputJson(skillName, skill, trace, sealed, composedFrom, baseSource);

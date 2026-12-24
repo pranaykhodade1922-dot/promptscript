@@ -10,8 +10,11 @@ const NODE = /(?:Text|Mixed|Object|Array)Content|\bloc\b["']?:|\boffset["']?:|\[
 const VERSIONS = ['simple', 'multifile', 'full'];
 const TARGETS = Object.keys(BUILTIN_FORMATTERS);
 
-/** Compile a project which extends a base, and check that no node reaches a file. */
-async function compile(base: string, project: string, target: string): Promise<string> {
+/**
+ * Compile a project which extends a base, and check that no node reaches a file.
+ * The files of each version, joined.
+ */
+async function compile(base: string, project: string, target: string): Promise<string[]> {
   const identity = base.includes('@identity') ? '' : '@identity { """Dev.""" }\n';
   const meta = `@meta { id: "p" syntax: "1.6.0" }\n\n${identity}`;
   const directory = createTempProject({
@@ -20,6 +23,7 @@ async function compile(base: string, project: string, target: string): Promise<s
   });
   const outputs: string[] = [];
   for (const version of VERSIONS) {
+    const files: string[] = [];
     const compiler = new Compiler({
       resolver: { registryPath: directory, projectRoot: directory, cache: false },
       formatters: [{ name: target, config: { version } }],
@@ -31,15 +35,16 @@ async function compile(base: string, project: string, target: string): Promise<s
       expect(output.content, at).not.toMatch(NODE);
       // The header of a file can name the source, never where the project is
       expect(output.content, at).not.toContain(directory);
-      outputs.push(output.content);
+      files.push(output.content);
     }
+    outputs.push(files.join('\n'));
   }
-  return outputs.join('\n');
+  return outputs;
 }
 
 const EXTENSION = '{\n  """\n  TXT\n  """\n  z: "2"\n}';
 
-/** The blocks which every target prints with all their fields. */
+/** The blocks which every target prints with all their fields, named sections of @standards too. */
 const PRINTED = new Set(['standards', 'context', 'knowledge', 'restrictions']);
 const PROMPT_TARGETS = ['bundle', 'prompt-text'];
 
@@ -67,12 +72,14 @@ describe.each(TARGETS)('%s', (target) => {
     const key = body.slice(0, body.indexOf(':'));
     const extend = `@extend ${block}.${key}.y ${EXTENSION}`;
 
-    const output = await compile(`@${block} {\n  ${body}\n}`, extend, target);
+    const outputs = await compile(`@${block} {\n  ${body}\n}`, extend, target);
 
     // The prompt targets print only composed blocks, they have their own test below
-    if (PRINTED.has(block) && key === 'a' && !PROMPT_TARGETS.includes(target)) {
-      expect(output).toContain('TXT');
-      expect(output).toContain('z: 2');
+    if (PRINTED.has(block) && !PROMPT_TARGETS.includes(target)) {
+      for (const [index, output] of outputs.entries()) {
+        expect(output, VERSIONS[index]).toContain('TXT');
+        expect(output, VERSIONS[index]).toContain('z: 2');
+      }
     }
   });
 
@@ -88,13 +95,13 @@ describe.each(TARGETS)('%s', (target) => {
 
 describe.each(['claude', 'github'])('%s', (target) => {
   it('prints the text and the field of an extended nested value', async () => {
-    const output = await compile(
+    const outputs = await compile(
       '@standards {\n  a: { y: { z: "1" } }\n}',
       `@extend standards.a.y ${EXTENSION}`,
       target
     );
 
-    expect(output).toMatch(/y: text: TXT, z: 2|y: z: 2, text: TXT/);
+    expect(outputs.join('\n')).toMatch(/y: text: TXT, z: 2|y: z: 2, text: TXT/);
   });
 });
 
@@ -104,7 +111,8 @@ describe.each(PROMPT_TARGETS)('%s', (target) => {
     const prompts = `@prompts {\n  reply: { description: "R" compose: [${block}] user: "Hi" }\n}`;
     const text = block === 'identity' ? '  """Dev."""\n' : '';
     const base = `@${block} {\n${text}  a: { y: { z: "1" } }\n}\n${prompts}`;
-    return compile(base, `@extend ${block}.a.y ${EXTENSION}`, target);
+    const outputs = await compile(base, `@extend ${block}.a.y ${EXTENSION}`, target);
+    return outputs.join('\n');
   };
 
   it.each(['identity', 'context', 'standards', 'knowledge', 'restrictions'])(

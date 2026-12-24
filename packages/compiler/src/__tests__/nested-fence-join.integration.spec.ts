@@ -51,14 +51,13 @@ const VALUES: [string, string][] = [
 
 const BLOCKS = ['standards', 'context', 'knowledge', 'restrictions'];
 
-/** Every version prints the fence and the next field, and no file has it broken. */
+/** Every version has a file with the fence and then the next field, and none has it broken. */
 async function checkFences(block: string, value: string, target: string): Promise<void> {
   const prompts = `@prompts {\n  reply: { description: "R" compose: [${block}] user: "Hi" }\n}`;
   const source = `@${block} {\n  a: ${value}\n  b: "End."\n}\n${target === 'prompt-text' ? prompts : ''}`;
   for (const files of await compile(source, target)) {
-    const all = files.join('\n');
-    expect(all, `@${block}`).toMatch(/```sh\n\s*ls\n\s*```/);
-    expect(all, `@${block}`).toContain('End.');
+    const both = files.some((file) => /```sh\n\s*ls\n\s*```[\s\S]*End\./.test(file));
+    expect(both, `@${block}`).toBe(true);
     for (const file of files) expect(broken(file), `@${block}\n${file}`).toBe(false);
   }
 }

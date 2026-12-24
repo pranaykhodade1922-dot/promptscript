@@ -724,6 +724,40 @@ describe('walker', () => {
 
       expect(texts).toContain('Nested text');
     });
+
+    it('walks the default of a nested typed field at its own place', () => {
+      const value = createValueNode({ y: 'b' }, defaultLoc);
+      if (value.type !== 'ObjectValueNode') throw new Error('Expected an object value');
+      const defaultPlace = { file: 'test.prs', line: 7, column: 4 };
+      const field = { ...value.fields[0]!, defaultValue: createValueNode('c', defaultPlace) };
+      const ast = createTestProgram({
+        blocks: [
+          {
+            type: 'Block',
+            name: 'standards',
+            loc: defaultLoc,
+            content: { type: 'ObjectContent', properties: { a: { y: 'b' } }, loc: defaultLoc },
+            canonicalBody: createBlockBody(
+              [
+                {
+                  type: 'FieldEntry',
+                  name: 'a',
+                  value: { ...value, fields: [field] },
+                  loc: defaultLoc,
+                },
+              ],
+              defaultLoc
+            ),
+          },
+        ],
+      });
+      const found: Array<[string, number]> = [];
+
+      walkText(ast, (text, loc) => found.push([text, loc.line]));
+
+      expect(found).toContainEqual(['b', 1]);
+      expect(found).toContainEqual(['c', 7]);
+    });
   });
 
   describe('walkBlocks', () => {

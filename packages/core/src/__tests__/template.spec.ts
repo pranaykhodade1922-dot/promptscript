@@ -358,6 +358,40 @@ describe('template', () => {
       expect(entries[2]).toMatchObject({ text: 'Bye World' });
     });
 
+    it('fills the default of a nested field', () => {
+      const ctx: TemplateContext = {
+        params: new Map([['name', 'World']]),
+        sourceFile: 'test.prs',
+      };
+      const nested = createValueNode({ y: 'b' }, loc);
+      if (nested.type !== 'ObjectValueNode') throw new Error('Expected an object value');
+      const field = { ...nested.fields[0]!, defaultValue: createValueNode('{{name}}', loc) };
+      const ast: Program = {
+        type: 'Program',
+        uses: [],
+        blocks: [
+          {
+            type: 'Block',
+            name: 'standards',
+            content: { type: 'ObjectContent', properties: { a: { y: 'b' } }, loc },
+            canonicalBody: createBlockBody(
+              [{ type: 'FieldEntry', name: 'a', value: { ...nested, fields: [field] }, loc }],
+              loc
+            ),
+            loc,
+          },
+        ],
+        extends: [],
+        loc,
+      };
+
+      const result = interpolateAST(ast, ctx);
+
+      expect(result.blocks[0]!.canonicalBody!.entries[0]).toMatchObject({
+        value: { fields: [{ value: { value: 'b' }, defaultValue: { value: 'World' } }] },
+      });
+    });
+
     it('interpolates canonical list entries, inline uses, and extension bodies', () => {
       const ctx: TemplateContext = {
         params: new Map([['name', 'World']]),

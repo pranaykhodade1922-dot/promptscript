@@ -25,7 +25,7 @@ async function resolve(
   const root = mkdtempSync(join(tmpdir(), 'promptscript-items-map-'));
   directories.push(root);
   for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(root, name), META + content);
+    writeFileSync(join(root, name), content.startsWith('@meta') ? content : META + content);
   }
   const resolver = new Resolver({ registryPath: root, projectRoot: root, localPath: root });
   const { canonicalAst, errors } = await resolver.resolve(join(root, 'project.prs'));
@@ -50,6 +50,7 @@ describe('a dash entry of @extend over a field `items`', () => {
   it.each([
     ['a written list next to it replaces the map', MAP, '- "e"\n  items: ["own"]', ['e', 'own']],
     ['a string next to it replaces the map', MAP, '- "e"\n  items: "own"', ['e', 'own']],
+    ['two equal entries are one', MAP, '- "e"\n  - "e"', ['e', { base: 'keep' }]],
     ['an empty map leaves no entry', '{ items: {} }', '- "e"', ['e']],
     ['a list gets the entry at its end', '{ items: ["l"] }', '- "e"', ['l', 'e']],
     [
@@ -116,6 +117,18 @@ describe('a dash entry of @extend over a field `items`', () => {
       });
 
       expect(value).toEqual({ items: ['first', 'second', { base: 'keep', more: 'm' }] });
+    });
+
+    it('over @inherit with parameters', async () => {
+      const parent = `@meta { id: "b" syntax: "1.6.0" params: { name: string } }\n${block(
+        '{ items: { base: "{{name}}" } }'
+      )}${first}`;
+      const { value } = await resolve({
+        'project.prs': `@inherit ./b(name: "keep")\n${second}`,
+        'b.prs': parent,
+      });
+
+      expect(value).toEqual({ items: ['first', 'second', { base: 'keep' }] });
     });
 
     it('of a written list', async () => {

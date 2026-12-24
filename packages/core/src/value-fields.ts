@@ -142,6 +142,55 @@ export function mergeExtendFields(
   return repositionNode(target, merged, source);
 }
 
+/**
+ * The fields of an object as a plain value. Dash entries are apart from `items` when a field
+ * has that name. A plain value has no place for them, so both are its list, the entries first.
+ *
+ * @internal Shared by the resolvers.
+ */
+export function plainProperties({
+  listItems,
+  properties,
+}: Pick<ObjectContent, 'listItems' | 'properties'>): Record<string, Value> {
+  if (!listItems) return properties;
+  return { ...properties, items: [...listItems, ...[properties['items'] ?? []].flat()] };
+}
+
+/**
+ * Whether the value at `path` of a block has a map called `items`.
+ *
+ * @internal Shared by the resolvers.
+ */
+export function hasItemsMap(content: BlockContent, path: readonly string[]): boolean {
+  let fields = authoredFields(content);
+  for (const key of path) fields = authoredFields(fields?.[key]);
+  return authoredFields(fields?.['items']) !== undefined;
+}
+
+/**
+ * Merge content with dash entries into fields which have a map called `items`. The entries are
+ * part of that field then, in front of the map. Two maps are merged as always.
+ *
+ * @returns The fields, and the content without the entries which are in them. Undefined when
+ * there is no such map, or the content writes a list over it.
+ * @internal Shared by the resolvers.
+ */
+export function mergeOverItemsMap<T extends ObjectContent | MixedContent>(
+  target: Record<string, Value>,
+  content: T,
+  replacementKeys: ReadonlySet<string>
+): { fields: Record<string, Value>; rest: T } | undefined {
+  const { listItems, properties, loc } = content;
+  const own = properties['items'];
+  if (!listItems || !authoredFields(target['items']) || (own && !authoredFields(own))) {
+    return undefined;
+  }
+  const merged = mergeExtendFields(target, properties, replacementKeys, loc);
+  const rest = { ...content };
+  delete rest.listItems;
+  return { fields: plainProperties({ listItems, properties: merged }), rest };
+}
+
 /** The texts which each target reads as one text, as paths below a block. `*` is any name. */
 interface TextPlaces {
   /** Never an object, so no object takes the place of the text either. */

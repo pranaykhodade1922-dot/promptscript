@@ -322,6 +322,31 @@ describe('applyExtends', () => {
       expect(content.properties['code']).toEqual({ items });
     });
 
+    const TXT = '"""TXT"""';
+    const TEXT = { type: 'TextContent', value: 'TXT' };
+
+    it.each([
+      ['a map', 'code: { items: { base: "keep" } }', `${TXT}\n  - "entry"`, TEXT],
+      [
+        'a text with fields',
+        `code: ${TXT}\n}\n@extend standards.code {\n  items: { base: "keep" }`,
+        '- "entry"',
+        TEXT,
+      ],
+    ])('keeps the map called items of %s', (_name, base, body, text) => {
+      const ast = parseOrThrow(
+        `@standards {\n  ${base}\n}\n@extend standards.code {\n  ${body}\n}`
+      );
+
+      const content = applyExtends(ast).blocks[0]!.content as ObjectContent;
+
+      expect(content.properties['code']).toMatchObject({
+        text,
+        properties: { items: ['entry', { base: 'keep' }] },
+      });
+      expect(content.properties['code']).not.toHaveProperty('listItems');
+    });
+
     // The parser stores dash entries without such a field as `items`, a built AST may not
     it('takes the dash entries of a built node as its items', () => {
       const ast = createProgram({

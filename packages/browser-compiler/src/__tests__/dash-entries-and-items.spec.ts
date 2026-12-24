@@ -21,6 +21,20 @@ const CASES: [string, string, string, string, string][] = [
     '- "ITEM"',
     'items: ITEM, b: 1',
   ],
+  [
+    'adds a text and a dash entry to a map',
+    '{ items: { b: "1" } }',
+    'a',
+    '"""TXT"""\n  - "ITEM"',
+    'items: ITEM, b: 1',
+  ],
+  [
+    'adds a dash entry to a text with fields',
+    '"""TXT"""\n}\n@extend standards.a {\n  items: { b: "1" }',
+    'a',
+    '- "ITEM"',
+    'items: ITEM, b: 1',
+  ],
   ['writes a list over a map', '{ items: { b: "1" } }', 'a', 'items: ["OWNI"]', 'items: OWNI'],
 ];
 

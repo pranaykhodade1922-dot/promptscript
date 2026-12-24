@@ -14,6 +14,9 @@ import type {
 import {
   mergeSkillField,
   mergeExtendFields,
+  mergeOverItemsMap,
+  hasItemsMap,
+  plainProperties,
   stepIntoValue,
   assertEntryTexts,
   uniqueConcat,
@@ -283,7 +286,7 @@ function mergeExtensionAtPath(
         path.length === 2 && SKILL_APPEND_PROPERTIES.has(property)
       )
     : undefined;
-  const newContent = contentToMerge(ext, { skillContext, depth: path.length });
+  const newContent = contentToMerge(ext, block.content, path, skillContext);
   // A list for a property of a skill has the rules of the property
   const isSkillList = list !== undefined && path.length === 2;
   const extContent: BlockContent = isSkillList
@@ -320,17 +323,17 @@ function mergeExtensionAtPath(
 
 /**
  * The content an `@extend` with a path merges. The parsed content has a dash entry as
- * `items`, the same as a written list. Set apart it goes in front of a map called
- * `items`, and a written list replaces it.
+ * `items`, the same as a written list. Over a map called `items` it is set apart, so it
+ * goes in front of the map, and a written list replaces it.
  */
 function contentToMerge(
   ext: ExtendBlock,
-  target: { skillContext: boolean; depth: number }
+  base: BlockContent,
+  path: string[],
+  skillContext: boolean
 ): BlockContent {
-  if (target.skillContext) {
-    return target.depth === 1 ? withoutResolverKeys(ext.content) : ext.content;
-  }
-  return ext.content.type === 'ObjectContent'
+  if (skillContext) return path.length === 1 ? withoutResolverKeys(ext.content) : ext.content;
+  return hasItemsMap(base, path)
     ? prepareBlockContentForMerge(ext.canonicalBody, ext.content)
     : ext.content;
 }
@@ -582,16 +585,6 @@ function buildPathValue(path: string[], extContent: BlockContent): Value {
 }
 
 /**
- * The fields of an object as a plain value. Dash entries are apart from `items`
- * when a field has that name. A plain value has no place for them, so both are
- * its list, the entries first.
- */
-function plainProperties({ listItems, properties }: ObjectContent): Record<string, Value> {
-  if (!listItems) return properties;
-  return { ...properties, items: [...listItems, ...[properties['items'] ?? []].flat()] };
-}
-
-/**
  * Extract a Value from BlockContent.
  */
 function extractValue(content: BlockContent): Value {
@@ -638,15 +631,18 @@ function mergeValue(
 
   const existingMixed = isNodeOfType(existing, 'MixedContent') ? existing : undefined;
   if (existingMixed && extContent.type === 'ObjectContent') {
+    const over = mergeOverItemsMap(existingMixed.properties, extContent, replacementKeys);
     return {
       ...(deepClone(existingMixed) as unknown as MixedContent),
-      properties: mergeExtendFields(
-        existingMixed.properties,
-        extContent.properties,
-        replacementKeys,
-        extContent.loc
-      ),
-      ...mergeAuxiliaryContent(existingMixed, extContent),
+      properties:
+        over?.fields ??
+        mergeExtendFields(
+          existingMixed.properties,
+          extContent.properties,
+          replacementKeys,
+          extContent.loc
+        ),
+      ...mergeAuxiliaryContent(existingMixed, over?.rest ?? extContent),
     } as unknown as Value;
   }
   if (existingMixed && extContent.type === 'TextContent') {
@@ -669,14 +665,10 @@ function mergeValue(
     extContent.type === 'ObjectContent'
   ) {
     const target = existing as Record<string, Value>;
-    const { listItems, properties, loc } = extContent;
-    const ownItems = properties['items'];
-    if (listItems && objectFields(target['items']) && (!ownItems || objectFields(ownItems))) {
-      // Two maps are merged as always, the entries go in front of the result
-      const merged = mergeExtendFields(target, properties, replacementKeys, loc);
-      return plainProperties({ ...extContent, properties: merged });
-    }
-    return mergeExtendFields(target, plainProperties(extContent), replacementKeys, loc);
+    return (
+      mergeOverItemsMap(target, extContent, replacementKeys)?.fields ??
+      mergeExtendFields(target, plainProperties(extContent), replacementKeys, extContent.loc)
+    );
   }
 
   if (
@@ -689,17 +681,16 @@ function mergeValue(
     const targetProperties = authoredFields(existing) ?? {};
     const targetText = existingMixed?.text ?? (isTextContent(existing) ? existing : undefined);
     const text = extContent.text ? appendText(targetText, extContent.text) : targetText;
-    const properties = mergeExtendFields(
-      targetProperties,
-      extContent.properties,
-      replacementKeys,
-      extContent.loc
-    );
-    if (!existingMixed && !text && !extContent.listItems && !extContent.inlineUses) {
+    const over = mergeOverItemsMap(targetProperties, extContent, replacementKeys);
+    const content = over?.rest ?? extContent;
+    const properties =
+      over?.fields ??
+      mergeExtendFields(targetProperties, extContent.properties, replacementKeys, extContent.loc);
+    if (!existingMixed && !text && !content.listItems && !content.inlineUses) {
       return properties;
     }
     return {
-      ...deepClone(extContent),
+      ...deepClone(content),
       ...(text ? { text } : {}),
       properties,
       ...mergeAuxiliaryContent(
@@ -708,7 +699,7 @@ function mergeValue(
           properties: targetProperties,
           loc: extContent.loc,
         },
-        extContent
+        content
       ),
     } as unknown as Value;
   }

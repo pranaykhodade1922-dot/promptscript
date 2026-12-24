@@ -8,7 +8,12 @@ import {
 import { mergeMixedIntoSkillValue, mergeSkillFields } from '../skill-extend.js';
 import type { ObjectContent, Program, Value } from '../types/index.js';
 import { deepMerge, keepsText } from '../utils/merge.js';
-import { assertEntryTexts, mergeExtendFields, stepIntoValue } from '../value-fields.js';
+import {
+  assertEntryTexts,
+  mergeExtendFields,
+  mergeOverItemsMap,
+  stepIntoValue,
+} from '../value-fields.js';
 
 const loc = { file: 'base.prs', line: 1, column: 1 };
 const source = { file: 'project.prs', line: 9, column: 1 };
@@ -375,5 +380,25 @@ describe('an object without fields', () => {
   it('should leave a placeholder in a skill as it is', () => {
     const template = { type: 'TemplateExpression', name: 'who', loc } as unknown as Value;
     expect(mergeSkillFields({ x: template }, { x: {} }, source)).toEqual({ x: template });
+  });
+});
+
+describe('mergeOverItemsMap', () => {
+  const content: ObjectContent = {
+    type: 'ObjectContent',
+    properties: {},
+    listItems: ['entry'],
+    loc,
+  };
+
+  it('puts the dash entries in front of a map called items', () => {
+    const result = mergeOverItemsMap({ items: { a: '1' } }, content, new Set());
+
+    expect(result?.fields).toEqual({ items: ['entry', { a: '1' }] });
+    expect(result?.rest).not.toHaveProperty('listItems');
+  });
+
+  it('leaves the fields without such a map', () => {
+    expect(mergeOverItemsMap({ items: ['a'] }, content, new Set())).toBeUndefined();
   });
 });

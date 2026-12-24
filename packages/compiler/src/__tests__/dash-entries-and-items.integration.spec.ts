@@ -83,6 +83,7 @@ describe('@extend of a map called `items`', () => {
   it.each([
     [`${ENTRY}\n  items: { added: "ADDED" }`, 'items: ITEM, base: BASE, added: ADDED'],
     [ENTRY, 'items: ITEM, base: BASE'],
+    [`  """TXT"""\n${ENTRY}`, 'items: ITEM, base: BASE'],
   ])('keeps the fields of the map next to a dash entry: %s', async (body, expected) => {
     const source = `${block('standards', '  a: { items: { base: "BASE" } }')}
 @extend standards.a {\n${body}\n}`;

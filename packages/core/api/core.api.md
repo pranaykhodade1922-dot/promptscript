@@ -1516,6 +1516,9 @@ export type GovernanceRoleOwners = GovernanceOwner[];
 // @public
 export function hashPromptBundle(bundle: object): string;
 
+// @internal
+export function hasItemsMap(content: BlockContent, path: readonly string[]): boolean;
+
 // @public
 export const HOOK_CAPABILITIES: {
     readonly github: {
@@ -3150,6 +3153,12 @@ export interface MergeOptions {
 }
 
 // @internal
+export function mergeOverItemsMap<T extends ObjectContent | MixedContent>(target: Record<string, Value>, content: T, replacementKeys: ReadonlySet<string>): {
+    fields: Record<string, Value>;
+    rest: T;
+} | undefined;
+
+// @internal
 export function mergeSkillField(base: Value | undefined, ext: Value, loc: SourceLocation): Value | undefined;
 
 // @internal
@@ -3632,6 +3641,9 @@ export type PathTokenName = (typeof PATH_TOKEN_NAMES)[number];
 
 // @public
 export type PathTokenValues = Partial<Record<PathTokenName, string>>;
+
+// @internal
+export function plainProperties(input: Pick<ObjectContent, 'listItems' | 'properties'>): Record<string, Value>;
 
 // @public
 export type PolicyDefinition = LayerBoundaryPolicy | PropertyProtectionPolicy | RegistryAllowlistPolicy | RequiredMetadataPolicy | RiskFloorPolicy | ModelAllowlistPolicy | RequiredApprovalsPolicy | RequiredEvalsPolicy | ContentRulesPolicy | MaxExperimentWeightPolicy;

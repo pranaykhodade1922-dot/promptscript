@@ -304,6 +304,24 @@ describe('applyExtends', () => {
       });
     });
 
+    it.each([
+      ['- "entry"', ['entry', { base: 'keep' }]],
+      ['items: ["entry"]', ['entry']],
+    ])('tells %s over a map called items from the other spelling', (body, items) => {
+      const ast = parseOrThrow(
+        `@standards {
+  code: { items: { base: "keep" } }
+}
+@extend standards.code {
+  ${body}
+}`
+      );
+
+      const content = applyExtends(ast).blocks[0]!.content as ObjectContent;
+
+      expect(content.properties['code']).toEqual({ items });
+    });
+
     // The parser stores dash entries without such a field as `items`, a built AST may not
     it('takes the dash entries of a built node as its items', () => {
       const ast = createProgram({

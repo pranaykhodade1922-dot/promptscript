@@ -80,13 +80,16 @@ describe.each(['standards.z', 'standards.a.q'])('@extend which creates %s', (pat
 });
 
 describe('@extend of a map called `items`', () => {
-  it('keeps the fields of the map next to a dash entry', async () => {
+  it.each([
+    [`${ENTRY}\n  items: { added: "ADDED" }`, 'items: ITEM, base: BASE, added: ADDED'],
+    [ENTRY, 'items: ITEM, base: BASE'],
+  ])('keeps the fields of the map next to a dash entry: %s', async (body, expected) => {
     const source = `${block('standards', '  a: { items: { base: "BASE" } }')}
-@extend standards.a {\n${ENTRY}\n  items: { added: "ADDED" }\n}`;
+@extend standards.a {\n${body}\n}`;
 
     const [output] = await compile(source, 'claude');
 
-    expect(output).toContain('items: ITEM, base: BASE, added: ADDED');
+    expect(output).toContain(expected);
   });
 });
 

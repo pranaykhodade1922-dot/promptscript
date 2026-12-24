@@ -280,8 +280,7 @@ function mergeExtensionAtPath(
         path.length === 2 && SKILL_APPEND_PROPERTIES.has(property)
       )
     : undefined;
-  const newContent =
-    skillContext && path.length === 1 ? withoutResolverKeys(ext.content) : ext.content;
+  const newContent = contentToMerge(ext, { skillContext, depth: path.length });
   // A list for a property of a skill has the rules of the property
   const isSkillList = list !== undefined && path.length === 2;
   const extContent: BlockContent = isSkillList
@@ -314,6 +313,23 @@ function mergeExtensionAtPath(
       path
     ),
   };
+}
+
+/**
+ * The content an `@extend` with a path merges. The parsed content has a dash entry as
+ * `items`, the same as a written list. Set apart it goes in front of a map called
+ * `items`, and a written list replaces it.
+ */
+function contentToMerge(
+  ext: ExtendBlock,
+  target: { skillContext: boolean; depth: number }
+): BlockContent {
+  if (target.skillContext) {
+    return target.depth === 1 ? withoutResolverKeys(ext.content) : ext.content;
+  }
+  return ext.content.type === 'ObjectContent'
+    ? prepareBlockContentForMerge(ext.canonicalBody, ext.content)
+    : ext.content;
 }
 
 function mergeSkillsBlockContent(
@@ -658,7 +674,8 @@ function mergeValue(
   ) {
     const target = existing as Record<string, Value>;
     const { listItems, properties, loc } = extContent;
-    if (listItems && objectFields(target['items']) && objectFields(properties['items'])) {
+    const ownItems = properties['items'];
+    if (listItems && objectFields(target['items']) && (!ownItems || objectFields(ownItems))) {
       // Two maps are merged as always, the entries go in front of the result
       const merged = mergeRegularProperties(target, properties, replacementKeys, loc);
       return plainProperties({ ...extContent, properties: merged });

@@ -1,6 +1,6 @@
-import { bulletList } from '../list-item.js';
 import { trimText } from '../code-fences.js';
 import type { Block, Program, Value } from '@promptscript/core';
+import { isTextContent } from '@promptscript/core';
 import { BaseFormatter } from '../base-formatter.js';
 import { GlobCategorizer } from '../extractors/glob-categorizer.js';
 import type { FormatOptions, FormatterOutput } from '../types.js';
@@ -22,6 +22,7 @@ import {
 import { findPluginsBlock, extractPlugins, serializePluginsToJson } from '../plugin-helpers.js';
 import { resolveSectionTitle, resolveSourceSectionTitle } from '../section-title-resolver.js';
 import { applyAgentTargeting } from '../agent-targeting.js';
+import { stripListMarker } from '../list-item.js';
 
 /**
  * Supported Cursor format versions.
@@ -646,12 +647,7 @@ export class CursorFormatter extends BaseFormatter {
       let declaresCommand = false;
 
       // Handle object shortcuts with prompt/content properties (but not TextContent AST nodes)
-      if (
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        !('type' in value && (value as Record<string, unknown>)['type'] === 'TextContent')
-      ) {
+      if (value && typeof value === 'object' && !Array.isArray(value) && !isTextContent(value)) {
         const obj = value as Record<string, Value>;
         if (obj['prompt'] === true || obj['content']) {
           content = obj['content'] ? this.valueToString(obj['content']) : '';
@@ -722,7 +718,7 @@ export class CursorFormatter extends BaseFormatter {
         knowledge,
         this.knowledgeFields(ast, knowledge),
         ({ title, items }) => {
-          const list = bulletList(items);
+          const list = this.markdownList(items);
           return title ? `${title}:\n${list}` : list;
         }
       )
@@ -919,10 +915,11 @@ ${fullText}`;
     const archMatch = this.extractSectionWithCodeBlock(text, '## Architecture');
     if (!archMatch) return null;
 
-    const content = archMatch.replace('## Architecture', '');
-    const normalizedContent = this.normalizeMarkdownForPrettier(content);
     const title = resolveSectionTitle(ast, 'architecture', { defaultTitle: 'Architecture' });
-    return `## ${title}\n\n${trimText(normalizedContent)}`;
+    const content = this.sectionBody(archMatch, '## Architecture', (part) =>
+      this.normalizeMarkdownForPrettier(part)
+    );
+    return `## ${title}\n\n${content}`;
   }
 
   private contextSection(ast: Program): string | null {
@@ -952,7 +949,7 @@ ${fullText}`;
     }
 
     if (propertyItems.length > 0) {
-      const list = bulletList(propertyItems);
+      const list = this.markdownList(propertyItems);
       body = body ? `${body}\n\n${list}` : list;
     }
 
@@ -962,7 +959,7 @@ ${body}`;
   }
 
   private codeStyle(ast: Program): string | null {
-    const list = bulletList(this.extractCodeStyleItems(ast));
+    const list = this.markdownList(this.extractCodeStyleItems(ast));
     const body = [this.standardsText(ast), list].filter(Boolean).join('\n\n');
     if (!body) return null;
     return `${resolveSectionTitle(ast, 'code-standards', { defaultTitle: 'Code style' })}:\n${body}`;
@@ -992,7 +989,7 @@ ${body}`;
       if (git && typeof git === 'object' && !Array.isArray(git)) {
         const items = this.extractGitItems(git as Record<string, Value>);
         if (items.length > 0) {
-          return `${resolveSectionTitle(ast, 'git-commits', { defaultTitle: 'Git Commits' })}:\n${bulletList(items)}`;
+          return `${resolveSectionTitle(ast, 'git-commits', { defaultTitle: 'Git Commits' })}:\n${this.markdownList(items)}`;
         }
       }
     }
@@ -1004,7 +1001,7 @@ ${body}`;
       if (commits && typeof commits === 'object' && !Array.isArray(commits)) {
         const items = this.extractGitItems(commits as Record<string, Value>);
         if (items.length > 0) {
-          return `${resolveSectionTitle(ast, 'git-commits', { defaultTitle: 'Git Commits' })}:\n${bulletList(items)}`;
+          return `${resolveSectionTitle(ast, 'git-commits', { defaultTitle: 'Git Commits' })}:\n${this.markdownList(items)}`;
         }
       }
     }
@@ -1038,7 +1035,7 @@ ${body}`;
   private configFiles(ast: Program): string | null {
     const items = this.extractConfigItems(ast);
     if (items.length === 0) return null;
-    return `${resolveSectionTitle(ast, 'configuration-files', { defaultTitle: 'Config' })}:\n${bulletList(items)}`;
+    return `${resolveSectionTitle(ast, 'configuration-files', { defaultTitle: 'Config' })}:\n${this.markdownList(items)}`;
   }
 
   private extractConfigItems(ast: Program): string[] {
@@ -1095,7 +1092,7 @@ ${body}`;
     }
 
     return lines.length > 0
-      ? `${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Commands' })}:\n${lines.join('\n')}`
+      ? `${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Commands' })}:\n${this.escapeMarkdown(lines.join('\n'))}`
       : null;
   }
 
@@ -1104,11 +1101,10 @@ ${body}`;
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const match = this.extractSectionWithCodeBlock(text, '## Development Commands');
+    const match = this.knowledgeSection(text, '## Development Commands');
     if (!match) return null;
 
-    const content = trimText(match.replace('## Development Commands', ''));
-    return `${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Development Commands' })}:\n${content}`;
+    return `${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Development Commands' })}:\n${trimText(match.replace('## Development Commands', ''))}`;
   }
 
   private postWork(ast: Program): string | null {
@@ -1116,17 +1112,16 @@ ${body}`;
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const match = this.extractSectionWithCodeBlock(text, '## Post-Work Verification');
+    const match = this.knowledgeSection(text, '## Post-Work Verification');
     if (!match) return null;
 
-    const content = trimText(match.replace('## Post-Work Verification', ''));
-    return `${resolveSectionTitle(ast, 'post-work', { defaultTitle: 'Post-Work Verification' })}:\n${content}`;
+    return `${resolveSectionTitle(ast, 'post-work', { defaultTitle: 'Post-Work Verification' })}:\n${trimText(match.replace('## Post-Work Verification', ''))}`;
   }
 
   private documentation(ast: Program): string | null {
     const items = this.extractDocItems(ast);
     if (items.length === 0) return null;
-    return `${resolveSectionTitle(ast, 'documentation', { defaultTitle: 'Documentation' })}:\n${bulletList(items)}`;
+    return `${resolveSectionTitle(ast, 'documentation', { defaultTitle: 'Documentation' })}:\n${this.markdownList(items)}`;
   }
 
   private extractDocItems(ast: Program): string[] {
@@ -1165,7 +1160,7 @@ ${body}`;
   private diagrams(ast: Program): string | null {
     const items = this.extractDiagramItems(ast);
     if (items.length === 0) return null;
-    return `${resolveSectionTitle(ast, 'diagrams', { defaultTitle: 'Diagrams' })}:\n${bulletList(items)}`;
+    return `${resolveSectionTitle(ast, 'diagrams', { defaultTitle: 'Diagrams' })}:\n${this.markdownList(items)}`;
   }
 
   private extractDiagramItems(ast: Program): string[] {
@@ -1241,35 +1236,10 @@ ${body}`;
     const block = this.findBlock(ast, 'restrictions');
     if (!block) return null;
 
-    const items = this.extractNeverItems(block);
+    const items = this.restrictionItems(block);
     if (items.length === 0) return null;
 
-    return `${resolveSectionTitle(ast, 'restrictions', { defaultTitle: 'Never' })}:\n${bulletList(items)}`;
-  }
-
-  private extractNeverItems(block: Block): string[] {
-    const { content } = block;
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      return listItems.map((item: Value) => this.valueToString(item));
-    }
-
-    if (content.type === 'TextContent') {
-      return content.value
-        .trim()
-        .split('\n')
-        .map((line: string) => line.trim().replace(/^-\s*/, ''))
-        .filter((line: string) => line.length > 0);
-    }
-
-    if (content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(content, 'items');
-      if (Array.isArray(itemsArray)) {
-        return itemsArray.map((item: unknown) => this.valueToString(item as Value));
-      }
-    }
-
-    return [];
+    return `${resolveSectionTitle(ast, 'restrictions', { defaultTitle: 'Never' })}:\n${this.markdownList(items)}`;
   }
 
   private extractListItems(value: Value): string[] {
@@ -1287,7 +1257,7 @@ ${body}`;
     if (typeof value === 'string') {
       return value
         .split('\n')
-        .map((l) => l.trim().replace(/^-\s*/, ''))
+        .map((l) => stripListMarker(l.trim()))
         .filter((l) => l.length > 0);
     }
     return [this.valueToString(value)];

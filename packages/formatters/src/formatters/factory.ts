@@ -1,4 +1,5 @@
-import { splitToolList } from '@promptscript/core';
+import { joinValues, labelled } from '../node-text.js';
+import { splitToolList, isTextContent, isParserNode } from '@promptscript/core';
 import type { FactoryHooksFile, Program, Value } from '@promptscript/core';
 import { posix } from 'node:path';
 import { isMap, isNode, isScalar, parseDocument } from 'yaml';
@@ -315,7 +316,7 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
 
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         // TextContent from auto-discovered command files or triple-quoted strings
-        if ('type' in value && (value as Record<string, unknown>)['type'] === 'TextContent') {
+        if (isTextContent(value)) {
           const content = this.valueToString(value);
           if (content.includes('\n')) {
             commands.push({
@@ -437,6 +438,7 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
               : undefined,
           rawFrontmatter:
             typeof obj['__rawFrontmatter'] === 'string' ? obj['__rawFrontmatter'] : undefined,
+          examples: this.extractSkillExamples(obj),
           outputDir: typeof obj['__outputDir'] === 'string' ? obj['__outputDir'] : undefined,
         });
       }
@@ -494,10 +496,13 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
     lines.push('---');
     lines.push('');
 
-    if (factoryConfig.content) {
-      // Skill content is a standalone file - preserve verbatim without Prettier normalization
-      const dedentedContent = this.dedent(factoryConfig.content);
-      lines.push(dedentedContent);
+    // Skill content is a standalone file - preserve verbatim without Prettier normalization
+    const body = this.withSkillExamples(
+      factoryConfig.content ? this.dedent(factoryConfig.content) : '',
+      factoryConfig.examples
+    );
+    if (body) {
+      lines.push(body);
     }
 
     const skillDirPath = this.resolveSkillDir(
@@ -868,7 +873,7 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
     if (Array.isArray(value)) {
       return value.map((item) => this.ruleValueToString(item)).filter((item) => item.length > 0);
     }
-    if (typeof value === 'object' && !('type' in value)) {
+    if (typeof value === 'object' && !isParserNode(value)) {
       const items: string[] = [];
       for (const [key, nestedValue] of Object.entries(value as Record<string, Value>)) {
         if (nestedValue === null || nestedValue === undefined || nestedValue === false) continue;
@@ -878,7 +883,7 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
           continue;
         }
         const rendered = this.ruleValueToString(nestedValue);
-        if (rendered) items.push(`${label}: ${rendered}`);
+        if (rendered) items.push(labelled(label, rendered));
       }
       return items;
     }
@@ -892,21 +897,21 @@ export class FactoryFormatter extends MarkdownInstructionFormatter {
     if (typeof value === 'string') return value.trim();
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
     if (Array.isArray(value)) {
-      return value
-        .map((item) => this.ruleValueToString(item))
-        .filter((item) => item.length > 0)
-        .join(', ');
+      return joinValues(
+        value.map((item) => this.ruleValueToString(item)).filter((item) => item.length > 0)
+      );
     }
-    if ('type' in value) {
+    if (isParserNode(value)) {
       return this.valueToString(value);
     }
-    return Object.entries(value as Record<string, Value>)
-      .map(([key, nestedValue]) => {
-        const rendered = this.ruleValueToString(nestedValue);
-        return rendered ? `${this.humanizeLabel(key)}: ${rendered}` : '';
-      })
-      .filter((item) => item.length > 0)
-      .join(', ');
+    return joinValues(
+      Object.entries(value as Record<string, Value>)
+        .map(([key, nestedValue]) => {
+          const rendered = this.ruleValueToString(nestedValue);
+          return rendered ? labelled(this.humanizeLabel(key), rendered) : '';
+        })
+        .filter((item) => item.length > 0)
+    );
   }
 
   private createStableRuleSlug(topic: string, usedSlugs: Set<string>): string {

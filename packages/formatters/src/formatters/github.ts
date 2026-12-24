@@ -1,10 +1,10 @@
-import { listItem } from '../list-item.js';
+import type { GithubVersion, Program, Value } from '@promptscript/core';
 import { trimText } from '../code-fences.js';
-import type { Block, GithubVersion, Program, Value } from '@promptscript/core';
+import { isTextContent } from '@promptscript/core';
 import { BaseFormatter } from '../base-formatter.js';
 import type { ConventionRenderer } from '../convention-renderer.js';
 import { GlobCategorizer } from '../extractors/glob-categorizer.js';
-import type { FormatOptions, FormatterOutput } from '../types.js';
+import type { FormatOptions, FormatterOutput, SkillExample } from '../types.js';
 import { nameList } from '../text-field.js';
 import type { McpServerDefinition } from '../mcp-helpers.js';
 import {
@@ -101,6 +101,8 @@ interface SkillConfig {
   rawFrontmatter?: string;
   /** Optional relative output directory underneath .github/ */
   outputDir?: string;
+  /** Examples from the `examples` property of the skill */
+  examples?: SkillExample[];
 }
 
 /**
@@ -685,6 +687,7 @@ export class GitHubFormatter extends BaseFormatter {
               : undefined,
           rawFrontmatter:
             typeof obj['__rawFrontmatter'] === 'string' ? obj['__rawFrontmatter'] : undefined,
+          examples: this.extractSkillExamples(obj),
           outputDir: typeof obj['__outputDir'] === 'string' ? obj['__outputDir'] : undefined,
         });
       }
@@ -718,12 +721,13 @@ export class GitHubFormatter extends BaseFormatter {
     }
     lines.push('---');
     lines.push('');
-    if (config.content) {
-      // First dedent (using lines 2+ for indent calculation since line 1 may be trimmed)
-      // Then normalize for Prettier compatibility
-      const dedentedContent = this.dedent(config.content);
-      const normalizedContent = this.normalizeMarkdownForPrettier(dedentedContent);
-      lines.push(normalizedContent);
+    // Dedent (from line 2, line 1 may be trimmed), then normalize for Prettier
+    const body = this.withSkillExamples(
+      config.content ? this.normalizeMarkdownForPrettier(this.dedent(config.content)) : '',
+      config.examples
+    );
+    if (body) {
+      lines.push(body);
     }
 
     // Strip leading slashes from name for clean file paths
@@ -793,14 +797,10 @@ export class GitHubFormatter extends BaseFormatter {
     // Add restrictions if available
     const restrictions = this.findBlock(ast, 'restrictions');
     if (restrictions) {
-      const items = this.extractRestrictionItems(restrictions);
+      const items = this.restrictionItems(restrictions);
       if (items.length > 0) {
-        lines.push('## Restrictions');
-        lines.push('');
-        for (const item of items) {
-          lines.push(listItem(item));
-        }
         // No trailing empty line - we add '\n' at the end
+        lines.push('## Restrictions', '', this.markdownList(items));
       }
     }
 
@@ -808,34 +808,6 @@ export class GitHubFormatter extends BaseFormatter {
       path: 'AGENTS.md',
       content: lines.join('\n') + '\n',
     };
-  }
-
-  /**
-   * Extract restriction items from block content.
-   */
-  private extractRestrictionItems(block: Block): string[] {
-    const { content } = block;
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      return listItems.map((item) => this.valueToString(item));
-    }
-
-    if (content.type === 'TextContent') {
-      return content.value
-        .trim()
-        .split('\n')
-        .map((line) => line.trim().replace(/^-\s*/, ''))
-        .filter((line) => line.length > 0);
-    }
-
-    if (content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(content, 'items');
-      if (Array.isArray(itemsArray)) {
-        return itemsArray.map((item: unknown) => this.valueToString(item as Value));
-      }
-    }
-
-    return [];
   }
 
   // ============================================================
@@ -1234,11 +1206,12 @@ export class GitHubFormatter extends BaseFormatter {
       );
     }
 
-    const content = trimText(archMatch.replace('## Architecture', ''));
-    // Apply stripAllIndent to normalize content for Prettier compatibility
+    const content = this.sectionBody(archMatch, '## Architecture', (part) =>
+      this.stripAllIndent(part)
+    );
     return renderer.renderSection(
       this.sectionTitle(ast, renderer, 'architecture', 'architecture'),
-      this.stripAllIndent(content)
+      content
     );
   }
 
@@ -1310,12 +1283,7 @@ export class GitHubFormatter extends BaseFormatter {
 
     for (const [name, value] of Object.entries(props)) {
       // Skip shortcuts with prompt: true (those generate separate .prompt.md files)
-      if (
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        !('type' in value && value.type === 'TextContent')
-      ) {
+      if (value && typeof value === 'object' && !Array.isArray(value) && !isTextContent(value)) {
         const obj = value as Record<string, Value>;
         if (obj['prompt'] === true || obj['type'] === 'prompt') {
           continue;
@@ -1341,14 +1309,14 @@ export class GitHubFormatter extends BaseFormatter {
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const commandsMatch = this.extractSectionWithCodeBlock(text, '## Development Commands');
+    const commandsMatch = this.knowledgeSection(text, '## Development Commands');
     if (!commandsMatch) return null;
 
-    const content = trimText(commandsMatch.replace('## Development Commands', ''));
-    // Apply stripAllIndent to normalize content for Prettier compatibility
     return renderer.renderSection(
       this.sectionTitle(ast, renderer, 'commands', 'commands'),
-      this.stripAllIndent(content)
+      this.sectionBody(commandsMatch, '## Development Commands', (part) =>
+        this.stripAllIndent(part)
+      )
     );
   }
 
@@ -1434,16 +1402,17 @@ export class GitHubFormatter extends BaseFormatter {
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const postMatch = this.extractSectionWithCodeBlock(text, '## Post-Work Verification');
+    const postMatch = this.knowledgeSection(text, '## Post-Work Verification');
     if (!postMatch) return null;
 
     const intro =
       'After completing any code changes, run the following commands to ensure code quality:';
-    const content = trimText(postMatch.replace('## Post-Work Verification', ''));
-    // Apply stripAllIndent to normalize content for Prettier compatibility
+    const content = this.sectionBody(postMatch, '## Post-Work Verification', (part) =>
+      this.stripAllIndent(part)
+    );
     return renderer.renderSection(
       this.sectionTitle(ast, renderer, 'post-work', 'post-work-verification'),
-      `${intro}\n${this.stripAllIndent(content)}`
+      this.introduce(intro, content)
     );
   }
 
@@ -1451,26 +1420,7 @@ export class GitHubFormatter extends BaseFormatter {
     const block = this.findBlock(ast, 'restrictions');
     if (!block) return null;
 
-    let items: string[] = [];
-
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      items = listItems.map((item) => this.formatRestriction(this.valueToString(item)));
-    } else if (block.content.type === 'TextContent') {
-      items = block.content.value
-        .trim()
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line) => this.formatRestriction(line.trim()));
-    } else if (block.content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(block.content, 'items');
-      if (Array.isArray(itemsArray)) {
-        items = itemsArray.map((item: unknown) =>
-          this.formatRestriction(this.valueToString(item as Value))
-        );
-      }
-    }
-
+    const items = this.restrictionItems(block, (text) => this.formatRestriction(text));
     if (items.length === 0) return null;
 
     return renderer.renderSection(
@@ -1527,11 +1477,7 @@ export class GitHubFormatter extends BaseFormatter {
   }
 
   private formatRestriction(text: string): string {
-    const formatted = text
-      .replace(/^-\s*/, '')
-      .replace(/^"/, '')
-      .replace(/"$/, '')
-      .replace(/^Never\s+/i, "Don't ");
+    const formatted = text.replace(/^Never\s+/i, "Don't ");
 
     return formatted;
   }

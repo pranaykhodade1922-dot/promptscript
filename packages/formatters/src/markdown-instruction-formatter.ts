@@ -1,8 +1,9 @@
 import type { Block, Program, Value } from '@promptscript/core';
+import { isTextContent } from '@promptscript/core';
 import { trimText } from './code-fences.js';
 import { BaseFormatter } from './base-formatter.js';
 import type { ConventionRenderer } from './convention-renderer.js';
-import type { FormatOptions, FormatterOutput, FormatterWarning } from './types.js';
+import type { FormatOptions, FormatterOutput, FormatterWarning, SkillExample } from './types.js';
 import { extractHooks, type HookTargetOverride } from './hook-adapters.js';
 import {
   appendTargetHookCapabilityWarnings,
@@ -56,7 +57,7 @@ export interface MarkdownSkillConfig {
   /** License identifier from SKILL.md frontmatter */
   license?: string;
   /** Pre-extracted examples from the skill's nested examples property */
-  examples?: Array<{ name: string; input: string; output: string; description?: string }>;
+  examples?: SkillExample[];
   /**
    * Relative output directory underneath the target's skill folder.
    * Overrides the default `<dotDir>/skills/<name>` layout when provided.
@@ -517,7 +518,7 @@ export abstract class MarkdownInstructionFormatter extends BaseFormatter {
     for (const [name, value] of Object.entries(props)) {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         // TextContent from auto-discovered command files or triple-quoted strings
-        if ('type' in value && (value as Record<string, unknown>)['type'] === 'TextContent') {
+        if (isTextContent(value)) {
           const content = this.valueToString(value);
           if (content.includes('\n')) {
             const cmdName = name.replace(/^\/+/, '');
@@ -747,12 +748,12 @@ export abstract class MarkdownInstructionFormatter extends BaseFormatter {
       );
     }
 
-    const content = archMatch.replace('## Architecture', '');
-    const normalizedContent = this.normalizeMarkdownForPrettier(content);
     return (
       renderer.renderSection(
         this.getRenderedSectionName(ast, 'architecture', renderer),
-        trimText(normalizedContent)
+        this.sectionBody(archMatch, '## Architecture', (part) =>
+          this.normalizeMarkdownForPrettier(part)
+        )
       ) + '\n'
     );
   }
@@ -875,11 +876,13 @@ export abstract class MarkdownInstructionFormatter extends BaseFormatter {
 
     if (knowledge) {
       const text = this.extractText(knowledge.content);
-      const match = this.extractSectionWithCodeBlock(text, '## Development Commands');
+      const match = this.knowledgeSection(text, '## Development Commands');
       if (match) {
-        const devCmds = match.replace('## Development Commands', '');
-        const normalizedDevCmds = this.normalizeMarkdownForPrettier(devCmds);
-        contentParts.push(trimText(normalizedDevCmds));
+        contentParts.push(
+          this.sectionBody(match, '## Development Commands', (part) =>
+            this.normalizeMarkdownForPrettier(part)
+          )
+        );
       }
     }
 
@@ -902,15 +905,14 @@ export abstract class MarkdownInstructionFormatter extends BaseFormatter {
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const match = this.extractSectionWithCodeBlock(text, '## Post-Work Verification');
+    const match = this.knowledgeSection(text, '## Post-Work Verification');
     if (!match) return null;
-
-    const content = match.replace('## Post-Work Verification', '');
-    const normalizedContent = this.normalizeMarkdownForPrettier(content);
     return (
       renderer.renderSection(
         this.getRenderedSectionName(ast, 'postWork', renderer),
-        trimText(normalizedContent)
+        this.sectionBody(match, '## Post-Work Verification', (part) =>
+          this.normalizeMarkdownForPrettier(part)
+        )
       ) + '\n'
     );
   }
@@ -1006,32 +1008,6 @@ export abstract class MarkdownInstructionFormatter extends BaseFormatter {
   }
 
   protected extractRestrictionsItems(block: Block): string[] {
-    const { content } = block;
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      return listItems.map((item: Value) =>
-        this.transformRestrictionItem(this.valueToString(item))
-      );
-    }
-
-    if (content.type === 'TextContent') {
-      return content.value
-        .trim()
-        .split('\n')
-        .map((line: string) => line.trim().replace(/^-\s*/, ''))
-        .filter((line: string) => line.length > 0)
-        .map((s: string) => this.transformRestrictionItem(s));
-    }
-
-    if (content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(content, 'items');
-      if (Array.isArray(itemsArray)) {
-        return itemsArray.map((item: unknown) =>
-          this.transformRestrictionItem(this.valueToString(item as Value))
-        );
-      }
-    }
-
-    return [];
+    return this.restrictionItems(block, (text) => this.transformRestrictionItem(text));
   }
 }

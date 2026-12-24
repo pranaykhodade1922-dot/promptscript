@@ -4,6 +4,9 @@
 
 ```ts
 
+// @internal
+export function addFieldsToText(text: TextContent, fields: Record<string, unknown>, source: SourceLocation | undefined): MixedContent;
+
 // @public
 export interface AgentConflict {
     name: string;
@@ -59,12 +62,13 @@ export function appendSkillList(base: Value | undefined, ext: Value, logger?: Pi
 export function appendText(first: TextContent | undefined, second: TextContent): TextContent;
 
 // @internal
-export function applyOverride(ast: Program, override: OverrideBlock, options?: ApplyOverrideOptions): Program;
+export function applyOverride(ast: Program, statement: OverrideBlock, options?: ApplyOverrideOptions): Program;
 
 // @internal
 export interface ApplyOverrideOptions {
     // (undocumented)
     readonly importMarkerPrefix?: string;
+    readonly logger?: Pick<Logger, 'warn'>;
 }
 
 // @public
@@ -118,10 +122,16 @@ export interface ArrayValueNode extends CanonicalNode {
 }
 
 // @internal
+export function assertEntryTexts(blockName: string, before: BlockContent, after: BlockContent, source: SourceLocation): void;
+
+// @internal
 export function assertTargetDefinitionConsistency(definitions?: Readonly<Record<KnownTarget, TargetDefinition>>): void;
 
 // @internal
 export function assertValidTargetCapabilities(capabilities: Readonly<Partial<Record<KnownTarget, TargetCapability>>>): void;
+
+// @internal
+export function authoredFields(value: unknown): Record<string, Value> | undefined;
 
 // @public
 export interface BaseNode {
@@ -635,6 +645,9 @@ export type CustomTarget = string & {
 export function customTarget(name: string): CustomTarget;
 
 // @internal
+export function dedentText(text: string): string;
+
+// @internal
 export function deepClone<T>(value: T): T;
 
 // @internal
@@ -667,6 +680,9 @@ export interface DefaultFeatureProfile {
 export type DefaultOutputPathMap = Readonly<Record<KnownTarget, string>> & Readonly<Record<string, string>>;
 
 // @public
+export function describeYamlError(error: unknown, place?: string): string;
+
+// @public
 export interface DetectionHints {
     always?: boolean;
     dependencies?: string[];
@@ -680,6 +696,9 @@ export function detectModelDrift(entries: readonly OpenRouterModelEntry[], profi
 
 // @internal
 export function displacedProfile(candidate: ModelDriftCandidate, profiles: readonly ModelProfile[]): ModelProfile | undefined;
+
+// @internal
+export function dropInternalSkillKeys(ast: Program, logger?: Pick<Logger, 'warn'>): Program;
 
 // @public
 export function effectiveGovernance(entry: GovernanceMeta, defaults: GovernanceMeta): GovernanceMeta;
@@ -1271,6 +1290,9 @@ export interface FieldEntry extends CanonicalNode {
 }
 
 // @public
+export type FieldsOnText = 'keep-text' | 'replace-text';
+
+// @public
 export class FileNotFoundError extends ResolveError {
     constructor(path: string, location?: SourceLocation);
     readonly path: string;
@@ -1490,6 +1512,11 @@ export type GovernanceRoleName = string & {
 
 // @public
 export type GovernanceRoleOwners = GovernanceOwner[];
+
+// @internal
+export interface GuardRequiresOptions {
+    maxDepth: number;
+}
 
 // @public
 export function hashPromptBundle(bundle: object): string;
@@ -2882,6 +2909,9 @@ export function isCanonicalBlock(block: BlockInput): block is CanonicalBlock;
 export function isCanonicalProgram(program: ProgramInput): program is CanonicalProgram;
 
 // @internal
+export function isContentNode(value: unknown): value is BlockContent;
+
+// @internal
 export function isFixedNodeField(target: unknown, key: string): boolean;
 
 // @internal
@@ -2900,7 +2930,16 @@ export function isKnownSyntaxVersion(version: string): boolean;
 export function isKnownTarget(name: string): name is KnownTarget;
 
 // @internal
+export function isMixedContentNode(node: ObjectValueNode): boolean;
+
+// @internal
+export function isNodeOfType<T extends keyof ValueNodes>(value: unknown, type: T): value is ValueNodes[T];
+
+// @internal
 export function isOutputResourceKind(value: string): value is OutputResourceKind;
+
+// @internal
+export function isParserNode(value: unknown): value is ValueNodes[keyof ValueNodes];
 
 // @public
 export function isPathTokenName(name: string): boolean;
@@ -2929,6 +2968,9 @@ export function isPromptTarget(name: string): boolean;
 // @internal
 export function isRelativePath(path: string): boolean;
 
+// @internal
+export function isReplacedByFields(value: unknown, names: readonly string[]): boolean;
+
 // @public
 export function isReservedWord(word: string): word is ReservedWord;
 
@@ -2952,6 +2994,9 @@ export function isValidVersion(version: string): boolean;
 
 // @internal
 export function joinedLocation(own: SourceLocation, first: TextContent, second: TextContent): SourceLocation;
+
+// @internal
+export function keepsText(existing: unknown, written: unknown): boolean;
 
 // @public
 export const KNOWN_TARGETS: readonly ["github", "claude", "cursor", "antigravity", "factory", "opencode", "gemini", "windsurf", "cline", "roo", "codex", "continue", "augment", "goose", "kilo", "amp", "trae", "junie", "kiro", "cortex", "crush", "command-code", "kode", "mcpjam", "mistral-vibe", "mux", "openhands", "pi", "qoder", "qwen-code", "zencoder", "neovate", "pochi", "adal", "iflow", "openclaw", "codebuddy", "aider", "amazon-q", "warp", "zed", "jules", "devin", "grok", "kimi", "mimo", "deep-agents", "forgecode", "hermes", "gitlab-duo", "bundle", "prompt-text"];
@@ -3093,6 +3138,12 @@ export function mergeBlockCollections(base: readonly Block[], incoming: readonly
 export function mergeBlockContent(base: BlockContent, incoming: BlockContent, policy: BlockMergePolicy): BlockContent;
 
 // @internal
+export function mergeExtendFields(target: Record<string, Value>, ext: Record<string, Value>, replacementKeys: ReadonlySet<string>, source: SourceLocation): Record<string, Value>;
+
+// @internal
+export function mergeMixedIntoSkillValue(existing: Value | undefined, ext: MixedContent, mergeText: (ext: MixedContent) => Value): Value;
+
+// @internal
 export function mergeNamedFields<T extends Record<string, unknown>>(parent: T, child: Partial<T>, childLoc: SourceLocation): T;
 
 // @internal
@@ -3110,7 +3161,10 @@ export function mergeSkillField(base: Value | undefined, ext: Value, loc: Source
 export function mergeSkillFields(base: Record<string, Value>, ext: Record<string, Value>, loc: SourceLocation): Record<string, Value>;
 
 // @internal
-export function mergeValueNodeLocations(base: ValueNode | undefined, incoming: ValueNode | undefined, value: Value, precedence: 'base' | 'incoming', fallback: ValueNode): ValueNode;
+export function mergeValueNodeLocations(base: ValueNode | undefined, written: ValueNode | undefined, value: Value, precedence: 'base' | 'incoming', fallback: ValueNode, align?: (base: ValueNode | undefined, incoming: ValueNode | undefined, value: Value) => ValueNode | undefined): ValueNode;
+
+// @internal
+export function mergeWithEntries<T extends Value | undefined>(target: Value | undefined, ext: ObjectContent, merge: (fields: Record<string, Value>) => T): T;
 
 // @public
 export interface MetaBlock extends BaseNode {
@@ -3590,6 +3644,9 @@ export type PathTokenName = (typeof PATH_TOKEN_NAMES)[number];
 
 // @public
 export type PathTokenValues = Partial<Record<PathTokenName, string>>;
+
+// @internal
+export function plainFields(input: ObjectContent): Record<string, Value>;
 
 // @public
 export type PolicyDefinition = LayerBoundaryPolicy | PropertyProtectionPolicy | RegistryAllowlistPolicy | RequiredMetadataPolicy | RiskFloorPolicy | ModelAllowlistPolicy | RequiredApprovalsPolicy | RequiredEvalsPolicy | ContentRulesPolicy | MaxExperimentWeightPolicy;
@@ -4297,6 +4354,9 @@ export class ResolveError extends PSError {
     constructor(message: string, location?: SourceLocation, code?: ErrorCode, cause?: Error);
 }
 
+// @internal
+export function resolveGuardRequires(ast: Program, options: GuardRequiresOptions): Program;
+
 // @public
 export function resolveModelSet(entries: readonly string[], catalog: ModelCatalog): ModelSet;
 
@@ -4505,7 +4565,16 @@ export interface SourceRange {
 }
 
 // @internal
+export function splitTextFields<T>(written: Record<string, T>): {
+    own: Record<string, T>;
+    fields: Record<string, T>;
+};
+
+// @internal
 export function splitToolList(value: string): string[];
+
+// @internal
+export function stepIntoValue(target: Value, key: string, source: SourceLocation, onText?: FieldsOnText): ValueStep;
 
 // @internal
 export function stripFrontmatterMarkerLines(frontmatter: string): string;
@@ -5011,6 +5080,7 @@ export function validateModelCatalog(profiles?: readonly ModelProfile[]): string
 export interface ValidateReportV1 {
     $schema: 'https://getpromptscript.dev/schema/validate-report/v1.json';
     errors: ValidateErrorV1[];
+    resolverWarnings?: string[];
     success: boolean;
     summary: ValidateSummaryV1;
     version: 1;
@@ -5066,6 +5136,22 @@ export type Value = PrimitiveValue | Value[] | {
 // @public
 export type ValueNode = ScalarValueNode | TextValueNode | TemplateValueNode | TypeExpressionValueNode | ArrayValueNode | ObjectValueNode;
 
+// @internal
+export interface ValueNodes {
+    // (undocumented)
+    ArrayContent: ArrayContent;
+    // (undocumented)
+    MixedContent: MixedContent;
+    // (undocumented)
+    ObjectContent: ObjectContent;
+    // (undocumented)
+    TemplateExpression: TemplateExpression;
+    // (undocumented)
+    TextContent: TextContent;
+    // (undocumented)
+    TypeExpression: TypeExpression;
+}
+
 // @public (undocumented)
 export function valueNodeToValue(node: ValueNode): Value;
 
@@ -5077,6 +5163,12 @@ export interface ValueReplacement extends BaseNode {
     value: ValueNode;
 }
 
+// @internal
+export interface ValueStep {
+    readonly existing: Value | undefined;
+    readonly write: (next: Value) => Value;
+}
+
 // @public (undocumented)
 export const VSCODE_HOOK_CAPABILITY: HookCapability;
 
@@ -5085,6 +5177,12 @@ export function warnAboutLostExamples(base: Value | undefined, ext: Value, loc: 
 
 // @internal
 export function warnAboutLostExamplesAtPath(skills: BlockContent, path: readonly string[], ext: BlockContent, logger?: Pick<Logger, 'warn'>): void;
+
+// @internal
+export function warnAboutReplacedShortcuts(before: Block, after: Block, loc: SourceLocation, logger?: Pick<Logger, 'warn'>): void;
+
+// @internal
+export function withoutInternalSkillKeys<T extends ExtendBlock | OverrideBlock>(statement: T, path: readonly string[], logger?: Pick<Logger, 'warn'>): T | undefined;
 
 // @internal
 export function withoutResolverKeys<T extends BlockContent>(content: T): T;

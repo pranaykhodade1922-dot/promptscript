@@ -22,6 +22,7 @@ import {
   findTextPart,
   isPositionKey,
   isSourceLocation,
+  isTextContent,
   valueNodeToValue,
 } from '@promptscript/core';
 
@@ -115,7 +116,7 @@ const RESOLVER_SKILL_METADATA = [
  * (`__rawFrontmatter` included, it is shipped text), are still scanned.
  */
 function withoutSkillMetadata(content: BlockContent): BlockContent {
-  if (content.type !== 'ObjectContent') return content;
+  if (content.type !== 'ObjectContent' && content.type !== 'MixedContent') return content;
   const properties: Record<string, Value> = {};
   for (const [name, skill] of Object.entries(content.properties)) {
     if (skill !== null && typeof skill === 'object' && !Array.isArray(skill)) {
@@ -185,7 +186,7 @@ function walkOverrideReplacement(
     value !== null &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    (value as { type?: unknown }).type !== 'TextContent' &&
+    !isTextContent(value) &&
     !isParserNode(value as Record<string, Value>)
   ) {
     const scoped = withoutSkillResources(override.targetPath.split('.'), {
@@ -193,7 +194,8 @@ function walkOverrideReplacement(
       properties: value as Record<string, Value>,
       loc,
     });
-    walkBlockContent(scoped, loc, callback, exclude);
+    const { properties } = scoped as ObjectContent;
+    walkObjectFields(properties, loc, callback, exclude, replacement.value);
     return;
   }
   if (skipResources && isSkillResourcesPath(override.targetPath)) return;
@@ -440,6 +442,11 @@ function walkObjectFields(
     if (exclude?.has(key)) continue;
     const field = fields.get(key);
     walkValue(item, field?.loc ?? loc, callback, exclude, field?.value);
+    // A typed field's default lives on the AST, outside the projected object value.
+    const fallback = field?.defaultValue;
+    if (fallback) {
+      walkValue(valueNodeToValue(fallback), fallback.loc, callback, exclude, fallback);
+    }
   }
 }
 

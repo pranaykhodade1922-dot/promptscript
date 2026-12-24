@@ -1,3 +1,5 @@
+import { isTextContent } from './utils/merge.js';
+import { isNodeOfType } from './utils/content-nodes.js';
 import type {
   Program,
   ParamDefinition,
@@ -41,15 +43,11 @@ export interface TemplateContext {
 }
 
 /**
- * Type guard to check if a value is a TemplateExpression.
+ * Type guard to check if a value is a TemplateExpression. A map of the author with
+ * `type: "TemplateExpression"` is none.
  */
 export function isTemplateExpression(value: unknown): value is TemplateExpression {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'type' in value &&
-    (value as { type: string }).type === 'TemplateExpression'
-  );
+  return isNodeOfType(value, 'TemplateExpression');
 }
 
 /**
@@ -77,11 +75,8 @@ function getValueType(value: Value): string {
   if (typeof value === 'number') return 'number';
   if (typeof value === 'boolean') return 'boolean';
   if (Array.isArray(value)) return 'array';
-  if (typeof value === 'object' && 'type' in value) {
-    const typed = value as { type: string };
-    if (typed.type === 'TextContent') return 'string';
-    if (typed.type === 'TemplateExpression') return 'template';
-  }
+  if (isTextContent(value)) return 'string';
+  if (isTemplateExpression(value)) return 'template';
   return 'object';
 }
 
@@ -205,12 +200,7 @@ function valueToString(value: Value): string {
   if (typeof value === 'number') return String(value);
   if (typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return JSON.stringify(value);
-  if (typeof value === 'object' && 'type' in value) {
-    const typed = value as { type: string };
-    if (typed.type === 'TextContent') {
-      return (value as TextContent).value;
-    }
-  }
+  if (isTextContent(value)) return value.value;
   return JSON.stringify(value);
 }
 
@@ -281,12 +271,24 @@ function interpolateNodeParts(node: ValueNode, ctx: TemplateContext): ValueNode 
     ...item,
     value: interpolateNodeParts(item.value, ctx),
   });
-  if (node.type === 'ObjectValueNode') return { ...node, fields: node.fields.map(fill) };
+  if (node.type === 'ObjectValueNode') {
+    const fields = node.fields.map((field) => fillDefault(fill(field), ctx));
+    return { ...node, fields };
+  }
   if (node.type === 'ArrayValueNode') return { ...node, elements: node.elements.map(fill) };
   const parts = node.loc[TEXT_PARTS];
   if (!parts) return placeFilledScalar(node, ctx);
   const filled = parts.map((part) => interpolatePart(part, ctx));
   return { ...node, loc: { ...node.loc, [TEXT_PARTS]: filled } };
+}
+
+/** Fill the default of a field, which is not a part of the value of its object. */
+function fillDefault<T extends { readonly defaultValue?: ValueNode }>(
+  field: T,
+  ctx: TemplateContext
+): T {
+  if (!field.defaultValue) return field;
+  return { ...field, defaultValue: interpolateCanonicalValue(field.defaultValue, ctx) };
 }
 
 /** Remember what parameters filled in a string or a bare variable. */
@@ -326,27 +328,18 @@ function interpolateValue(value: Value, ctx: TemplateContext): Value {
     return value.map((v) => interpolateValue(v, ctx));
   }
 
-  if (typeof value === 'object' && 'type' in value) {
-    const typed = value as { type: string };
-
-    if (typed.type === 'TemplateExpression') {
-      const expr = value as TemplateExpression;
-      const resolved = ctx.params.get(expr.name);
-      if (resolved === undefined) {
-        throw new UndefinedVariableError(expr.name, ctx.sourceFile, { location: expr.loc });
-      }
-      return resolved;
+  if (isTemplateExpression(value)) {
+    const resolved = ctx.params.get(value.name);
+    if (resolved === undefined) {
+      throw new UndefinedVariableError(value.name, ctx.sourceFile, { location: value.loc });
     }
-
-    if (typed.type === 'TextContent') {
-      return interpolateTextNode(value as TextContent, ctx);
-    }
-
-    if (typed.type === 'TypeExpression') {
-      // TypeExpressions don't need interpolation
-      return value;
-    }
+    return resolved;
   }
+
+  if (isTextContent(value)) return interpolateTextNode(value, ctx);
+
+  // TypeExpressions don't need interpolation
+  if (isNodeOfType(value, 'TypeExpression')) return value;
 
   // Plain object - interpolate all values
   if (typeof value === 'object') {
@@ -431,13 +424,7 @@ function interpolateBlockBody(
       return { ...entry, text: interpolateText(entry.text, ctx) };
     }
     if (entry.type === 'FieldEntry') {
-      return {
-        ...entry,
-        value: interpolateCanonicalValue(entry.value, ctx),
-        ...(entry.defaultValue
-          ? { defaultValue: interpolateCanonicalValue(entry.defaultValue, ctx) }
-          : {}),
-      };
+      return fillDefault({ ...entry, value: interpolateCanonicalValue(entry.value, ctx) }, ctx);
     }
     if (entry.type === 'ListEntry') {
       return { ...entry, value: interpolateCanonicalValue(entry.value, ctx) };
@@ -475,10 +462,7 @@ function interpolateOverrideReplacement(
 
   return {
     ...replacement,
-    value: reconcileValueNode(
-      replacement.value,
-      interpolateValue(valueNodeToValue(replacement.value), ctx)
-    ),
+    value: interpolateCanonicalValue(replacement.value, ctx),
   };
 }
 

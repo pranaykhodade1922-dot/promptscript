@@ -1,8 +1,14 @@
 import type { Logger } from './logger.js';
 import { normalizePath } from './skill-references.js';
-import type { BlockContent, SourceLocation, Value } from './types/index.js';
-import { deepClone, mergeNamedFields } from './utils/merge.js';
-import { isSourceLocation } from './utils/source-location.js';
+import type {
+  BlockContent,
+  MixedContent,
+  ObjectContent,
+  SourceLocation,
+  Value,
+} from './types/index.js';
+import { authoredFields, isNodeOfType, isParserNode } from './utils/content-nodes.js';
+import { deepClone, keepsText, mergeNamedFields } from './utils/merge.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -11,26 +17,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** The elements of a list or of a list node of the parser. */
 function listElements(value: unknown): unknown[] | undefined {
   if (Array.isArray(value)) return value;
-  const isNode = isRecord(value) && value['type'] === 'ArrayContent';
-  return isNode && Array.isArray(value['elements']) ? value['elements'] : undefined;
-}
-
-/** An author can write a field `type`, but only a node of the parser has a position too. */
-function isNode(value: Record<string, unknown>): boolean {
-  return typeof value['type'] === 'string' && isSourceLocation(value['loc']);
+  return isNodeOfType(value, 'ArrayContent') ? value.elements : undefined;
 }
 
 /** The fields of an object, undefined for a list, a text or another node. */
 function objectFields(value: unknown): Record<string, unknown> | undefined {
   if (!isRecord(value) || listElements(value)) return undefined;
-  if (!isNode(value)) return value;
-  const { type, properties } = value;
-  return type === 'ObjectContent' && isRecord(properties) ? properties : undefined;
+  if (isNodeOfType(value, 'ObjectContent')) return value.properties;
+  return isParserNode(value) ? undefined : value;
+}
+
+/**
+ * The fields of an object as a plain value. Dash entries are apart from `items` when a field
+ * has that name. A plain value has no place for them, so both are its list, the entries first.
+ *
+ * @internal Shared by the resolvers.
+ */
+export function plainFields({ listItems, properties }: ObjectContent): Record<string, Value> {
+  if (!listItems) return properties;
+  return { ...properties, items: [...listItems, ...[properties['items'] ?? []].flat()] };
+}
+
+/**
+ * Merge the object of an `@extend` into a plain value, its dash entries included. Two `items`
+ * maps are merged as always, and the entries go in front of the result.
+ *
+ * @param merge - Merges the fields into the target
+ * @returns what `merge` returns, or the map with the entries
+ * @internal Shared by the resolvers.
+ */
+export function mergeWithEntries<T extends Value | undefined>(
+  target: Value | undefined,
+  ext: ObjectContent,
+  merge: (fields: Record<string, Value>) => T
+): T {
+  const items = isRecord(target) ? target['items'] : undefined;
+  if (!ext.listItems || !objectFields(items) || !objectFields(ext.properties['items'])) {
+    return merge(plainFields(ext));
+  }
+  const properties = merge(ext.properties) as Record<string, Value>;
+  return plainFields({ ...ext, properties }) as T;
 }
 
 /**
  * Merge an object into a field of a skill. An object gets the fields, and a value with a text and
- * fields gets them next to its own. Nothing else has fields.
+ * fields gets them next to its own. Nothing else has fields, and an object without fields writes
+ * nothing there.
  *
  * @returns undefined when the value of the extension replaces the one of the base
  * @internal Shared by the resolvers.
@@ -41,18 +73,19 @@ export function mergeSkillField(
   loc: SourceLocation
 ): Value | undefined {
   const fields = objectFields(ext) as Record<string, Value> | undefined;
+  if (base !== undefined && keepsText(base, ext)) return base;
   if (!isRecord(base) || !fields) return undefined;
-  if (!isNode(base)) return mergeSkillFields(base, fields, loc);
-  // Only a value with fields has properties
-  const { properties } = base;
-  return isRecord(properties)
-    ? { ...deepClone(base), properties: mergeSkillFields(properties, fields, loc) }
-    : undefined;
+  if (!isParserNode(base)) return mergeSkillFields(base, fields, loc);
+  if (!isNodeOfType(base, 'MixedContent') && !isNodeOfType(base, 'ObjectContent')) {
+    return Object.keys(fields).length === 0 ? deepClone(base as unknown as Value) : undefined;
+  }
+  const properties = mergeSkillFields(base.properties, fields, loc);
+  return { ...deepClone(base), properties } as unknown as Value;
 }
 
 /**
  * Merge the fields of an object in a skill, such as `metadata` or a field of `inputs`. An object
- * replaces a text, since a text has no fields.
+ * replaces a text at each depth, since a text has no fields.
  *
  * @internal Shared by the resolvers.
  */
@@ -61,19 +94,35 @@ export function mergeSkillFields(
   ext: Record<string, Value>,
   loc: SourceLocation
 ): Record<string, Value> {
-  const isOverNode = (name: string): boolean => {
+  const isObjectOverFields = (name: string): boolean => {
     const field = Object.hasOwn(base, name) ? base[name] : undefined;
-    return isRecord(field) && isNode(field) && objectFields(ext[name]) !== undefined;
+    return isRecord(field) && !listElements(field) && objectFields(ext[name]) !== undefined;
   };
-  const overNodes = Object.keys(ext).filter(isOverNode);
+  const objects = Object.keys(ext).filter(isObjectOverFields);
   // The merge takes a null in the base for no value, so the place of the field stays
-  const kept = { ...base, ...Object.fromEntries(overNodes.map((name) => [name, null])) };
+  const kept = { ...base, ...Object.fromEntries(objects.map((name) => [name, null])) };
   const merged = mergeNamedFields(kept, deepClone(ext), loc);
-  for (const name of overNodes) {
+  for (const name of objects) {
     const value = mergeSkillField(base[name], ext[name]!, loc);
     if (value !== undefined) merged[name] = value;
   }
   return merged;
+}
+
+/**
+ * Merge a text with fields into a value of a skill. The fields have the rules of
+ * {@link mergeSkillFields}, the same as without the text.
+ *
+ * @param mergeText - Merges the extension without its fields into the value
+ * @internal Shared by the resolvers.
+ */
+export function mergeMixedIntoSkillValue(
+  existing: Value | undefined,
+  ext: MixedContent,
+  mergeText: (ext: MixedContent) => Value
+): Value {
+  const properties = mergeSkillFields(authoredFields(existing) ?? {}, ext.properties, ext.loc);
+  return { ...(mergeText({ ...ext, properties: {} }) as object), properties };
 }
 
 /**

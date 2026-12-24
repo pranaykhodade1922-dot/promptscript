@@ -9,8 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { BrowserResolver } from '../resolver.js';
 import { BrowserCompiler } from '../compiler.js';
 import { VirtualFileSystem } from '../virtual-fs.js';
-import { resolveGuardRequires } from '../guard-requires.js';
-import { TEXT_PARTS } from '@promptscript/core';
+import { resolveGuardRequires, TEXT_PARTS } from '@promptscript/core';
 import type { ObjectContent, TextContent, Value, ResolveError } from '@promptscript/core';
 import type { Formatter, FormatterOutput, FormatOptions } from '@promptscript/formatters';
 import type { Program } from '@promptscript/core';
@@ -287,8 +286,8 @@ describe('Issue 2: guard requires resolution', () => {
     expect(standalone['__resolvedRequires']).toBeUndefined();
   });
 
-  it('resolveGuardRequires module should work standalone', () => {
-    // Direct unit test of the local guard-requires module
+  it('resolveGuardRequires should work standalone', () => {
+    // Direct unit test of the shared guard requires resolution
     const ast: Program = {
       type: 'Program',
       blocks: [
@@ -1105,6 +1104,12 @@ describe('@extend with a path into a skill, as in the CLI resolver', () => {
         (await skill(base + write.replace('X', value)))['own'];
 
       const kept = { type: 'TextContent', a: '1', c: '3' };
+      const list = { type: 'ArrayContent', elements: ['x'] };
+      const plain = '@extend skills.s { own: { a: "1" } }\n';
+      expect(await added(plain, '{ type: "ArrayContent" elements: ["x"] }')).toEqual({
+        a: '1',
+        ...list,
+      });
       expect(await added(own, '{ c: "3" }')).toEqual(kept);
       expect(await added(text, '{ t: { c: "3" } }')).toEqual({ t: { c: '3' }, a: '1' });
       expect(await added(mixed, '{ c: "3" }')).toMatchObject({

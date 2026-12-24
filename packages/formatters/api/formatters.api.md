@@ -177,23 +177,15 @@ export abstract class BaseFormatter implements Formatter {
     // (undocumented)
     abstract readonly description: string;
     protected diagramFieldItems(diagrams: Record<string, Value>): string[];
-    protected diagramGuideItems(diagrams: Record<string, Value>, escape?: (text: string) => string): string[];
+    protected diagramGuideItems(diagrams: Record<string, Value>): string[];
     protected documentationItem(value: Value | undefined, defaultText: string): string | null;
     protected documentationItems(documentation: Record<string, Value>, defaults: readonly [string, string, string]): string[];
+    protected escapeMarkdown(text: string): string;
     protected extractContextTechStackItems(props: Record<string, Value>): string[];
-    protected extractExamples(ast: Program): Array<{
-        name: string;
-        input: string;
-        output: string;
-        description?: string;
-    }>;
+    // Warning: (ae-forgotten-export) The symbol "SkillExample" needs to be exported by the entry point index.d.ts
+    protected extractExamples(ast: Program): SkillExample[];
     protected extractSectionWithCodeBlock(text: string, header: string): string | null;
-    protected extractSkillExamples(skillProps: Record<string, Value>): Array<{
-        name: string;
-        input: string;
-        output: string;
-        description?: string;
-    }>;
+    protected extractSkillExamples(skillProps: Record<string, Value>): SkillExample[];
     // Warning: (ae-forgotten-export) The symbol "SkillFileConfig" needs to be exported by the entry point index.d.ts
     protected extractSkills(ast: Program, options?: FormatOptions): SkillFileConfig[];
     protected extractText(content: BlockContent): string;
@@ -204,9 +196,9 @@ export abstract class BaseFormatter implements Formatter {
     formatCanonical(ast: CanonicalProgram, options?: FormatOptions): FormatterOutput;
     protected formatStandardsList(items: Value): string[];
     protected generateSkillFile(config: SkillFileConfig, options?: FormatOptions): FormatterOutput | null;
-    protected getArrayElements(content: BlockContent): Value[];
+    protected getArrayElements(content: BlockContent, textEntry?: (line: string) => string): Value[];
     // (undocumented)
-    protected getBlockArrayElements(block: Block): Value[];
+    protected getBlockArrayElements(block: Block, textEntry?: (line: string) => string): Value[];
     getDotDir(): string | null;
     protected getMetaField(ast: Program, key: string): string | undefined;
     protected getNativeAgentName(ast: Program, name: string): string;
@@ -219,6 +211,7 @@ export abstract class BaseFormatter implements Formatter {
     getSkillFileName(): string | null;
     protected gitFieldItems(git: Record<string, Value>): string[];
     protected humanizeLabel(value: string): string;
+    protected introduce(intro: string, content: string): string;
     protected isSafeAgentName(name: string): boolean;
     protected isSafeName(name: string): boolean;
     protected isSafeSkillName(name: string): boolean;
@@ -227,6 +220,7 @@ export abstract class BaseFormatter implements Formatter {
         items: string[];
     } | null;
     protected knowledgeRemainder(ast: Program): string | null;
+    protected knowledgeSection(text: string, header: string): string | null;
     protected knowledgeSections(text: string | null, fields: {
         title?: string;
         items: string[];
@@ -235,6 +229,7 @@ export abstract class BaseFormatter implements Formatter {
         items: string[];
     }) => string): string[];
     protected linkedGitItems(git: Record<string, Value>): string[];
+    protected markdownList(items: readonly string[]): string;
     protected mergeRequiredSkillFrontmatter(rawFrontmatter: string, name: string, description: string): string;
     // (undocumented)
     abstract readonly name: string;
@@ -252,11 +247,13 @@ export abstract class BaseFormatter implements Formatter {
     protected renderKnowledgeSections(ast: Program, text: string | null, renderer: ConventionRenderer): string[];
     protected resolveSkillDir(defaultSkillBasePath: string, skillName: string, outputDir?: string, options?: FormatOptions): string;
     protected resolveTextValues(ast: Program): Program;
+    protected restrictionItems(block: Block, transform?: (text: string) => string): string[];
     protected sanitizeResourceFiles(resources: Array<{
         relativePath: string;
         content: string;
         executable?: boolean;
     }> | undefined, targetDir: string): FormatterOutput[];
+    protected sectionBody(section: string, header: string, format: (text: string) => string): string;
     protected shiftContextHeadings(text: string): string;
     protected shiftHeadingsToMinLevel(text: string, targetLevel: number): string;
     protected shortcutSummary(value: Value, fallback?: string): string;
@@ -270,6 +267,7 @@ export abstract class BaseFormatter implements Formatter {
     transformInjectedSkillContent(content: string): string;
     protected truncate(str: string, max: number): string;
     protected valueToString(value: Value): string;
+    protected withSkillExamples(body: string, examples: SkillExample[] | undefined): string;
     protected yamlDoubleQuoted(value: string): string;
     protected yamlQuoted(value: string): string;
     protected yamlSingleQuoted(value: string): string;
@@ -1589,12 +1587,7 @@ export interface MarkdownSkillConfig {
     argumentHint?: string;
     content: string;
     description: string;
-    examples?: Array<{
-        name: string;
-        input: string;
-        output: string;
-        description?: string;
-    }>;
+    examples?: SkillExample[];
     license?: string;
     name: string;
     outputDir?: string;
@@ -1997,16 +1990,23 @@ export interface SimpleFormatterVersions {
 }
 
 // @public
+interface SkillExample {
+    // (undocumented)
+    description?: string;
+    // (undocumented)
+    input: string;
+    // (undocumented)
+    name: string;
+    // (undocumented)
+    output: string;
+}
+
+// @public
 interface SkillFileConfig {
     argumentHint?: string;
     content: string;
     description: string;
-    examples?: Array<{
-        name: string;
-        input: string;
-        output: string;
-        description?: string;
-    }>;
+    examples?: SkillExample[];
     license?: string;
     name: string;
     outputDir?: string;
@@ -2169,6 +2169,6 @@ export type ZencoderVersion = 'simple' | 'multifile' | 'full';
 
 // Warnings were encountered during analysis:
 //
-// src/formatters/cursor.ts:538:3 - (ae-unresolved-link) The @link reference could not be resolved: The package "@promptscript/formatters" does not have an export "GlobCategorizer"
+// src/formatters/cursor.ts:539:3 - (ae-unresolved-link) The @link reference could not be resolved: The package "@promptscript/formatters" does not have an export "GlobCategorizer"
 
 ```

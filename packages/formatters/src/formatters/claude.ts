@@ -1,10 +1,10 @@
 import { bulletList } from '../list-item.js';
+import type { BlockContent, ClaudeVersion, Program, Value } from '@promptscript/core';
 import { trimText } from '../code-fences.js';
-import type { Block, BlockContent, ClaudeVersion, Program, Value } from '@promptscript/core';
-import { splitToolList } from '@promptscript/core';
+import { splitToolList, isTextContent } from '@promptscript/core';
 import { BaseFormatter } from '../base-formatter.js';
 import type { ConventionRenderer } from '../convention-renderer.js';
-import type { FormatOptions, FormatterOutput } from '../types.js';
+import type { FormatOptions, FormatterOutput, SkillExample } from '../types.js';
 import {
   extractHooks,
   generateClaudeHooks,
@@ -101,6 +101,8 @@ interface ClaudeSkillConfig {
   rawFrontmatter?: string;
   /** Optional relative output directory underneath .claude/ */
   outputDir?: string;
+  /** Examples from the `examples` property of the skill */
+  examples?: SkillExample[];
 }
 
 /**
@@ -676,6 +678,7 @@ export class ClaudeFormatter extends BaseFormatter {
               : undefined,
           rawFrontmatter:
             typeof obj['__rawFrontmatter'] === 'string' ? obj['__rawFrontmatter'] : undefined,
+          examples: this.extractSkillExamples(obj),
           outputDir: typeof obj['__outputDir'] === 'string' ? obj['__outputDir'] : undefined,
         });
       }
@@ -764,10 +767,13 @@ export class ClaudeFormatter extends BaseFormatter {
     }
     lines.push('---');
     lines.push('');
-    if (config.content) {
-      // First dedent (using lines 2+ for indent calculation since line 1 may be trimmed)
-      // Then normalize for Prettier compatibility
-      lines.push(this.formatBody(config.content, options));
+    // Dedent (from line 2, line 1 may be trimmed), then normalize for Prettier
+    const body = this.withSkillExamples(
+      config.content ? this.formatBody(config.content, options) : '',
+      config.examples
+    );
+    if (body) {
+      lines.push(body);
     }
 
     const skillDirPath = this.resolveSkillDir(
@@ -833,7 +839,7 @@ export class ClaudeFormatter extends BaseFormatter {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
 
     // TextContent from auto-discovered command files or triple-quoted strings
-    if ('type' in value && (value as Record<string, unknown>)['type'] === 'TextContent') {
+    if (isTextContent(value)) {
       const content = this.valueToString(value);
       return content.includes('\n')
         ? { name: commandName, description: commandName, content }
@@ -1280,14 +1286,12 @@ export class ClaudeFormatter extends BaseFormatter {
       );
     }
 
-    // Remove header but keep consistent indentation for normalizeMarkdownForPrettier
-    const content = archMatch.replace('## Architecture', '');
-    // Normalize for Prettier compatibility (strip code block indentation, etc.)
-    const normalizedContent = this.normalizeMarkdownForPrettier(content);
     return (
       renderer.renderSection(
         this.sectionTitle(ast, renderer, 'architecture'),
-        trimText(normalizedContent)
+        this.sectionBody(archMatch, '## Architecture', (part) =>
+          this.normalizeMarkdownForPrettier(part)
+        )
       ) + '\n'
     );
   }
@@ -1384,22 +1388,26 @@ export class ClaudeFormatter extends BaseFormatter {
       }
     }
 
-    if (commandLines.length === 0) return null;
-
-    let content = renderer.renderCodeBlock(commandLines.join('\n'));
+    const contentParts: string[] = [];
+    if (commandLines.length > 0) {
+      contentParts.push(renderer.renderCodeBlock(commandLines.join('\n')));
+    }
 
     if (knowledge) {
       const text = this.extractText(knowledge.content);
-      const match = this.extractSectionWithCodeBlock(text, '## Development Commands');
+      const match = this.knowledgeSection(text, '## Development Commands');
       if (match) {
-        // Remove header but keep consistent indentation for normalizeMarkdownForPrettier
-        const devCmds = match.replace('## Development Commands', '');
-        // Normalize for Prettier compatibility
-        const normalizedDevCmds = this.normalizeMarkdownForPrettier(devCmds);
-        content += '\n\n' + trimText(normalizedDevCmds);
+        contentParts.push(
+          this.sectionBody(match, '## Development Commands', (text) =>
+            this.normalizeMarkdownForPrettier(text)
+          )
+        );
       }
     }
 
+    if (contentParts.length === 0) return null;
+
+    const content = contentParts.join('\n\n');
     return renderer.renderSection(this.sectionTitle(ast, renderer, 'commands'), content) + '\n';
   }
 
@@ -1408,17 +1416,14 @@ export class ClaudeFormatter extends BaseFormatter {
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const match = this.extractSectionWithCodeBlock(text, '## Post-Work Verification');
+    const match = this.knowledgeSection(text, '## Post-Work Verification');
     if (!match) return null;
-
-    // Remove header but keep consistent indentation for normalizeMarkdownForPrettier
-    const content = match.replace('## Post-Work Verification', '');
-    // Normalize for Prettier compatibility
-    const normalizedContent = this.normalizeMarkdownForPrettier(content);
     return (
       renderer.renderSection(
         this.sectionTitle(ast, renderer, 'post-work'),
-        trimText(normalizedContent)
+        this.sectionBody(match, '## Post-Work Verification', (part) =>
+          this.normalizeMarkdownForPrettier(part)
+        )
       ) + '\n'
     );
   }
@@ -1486,7 +1491,7 @@ export class ClaudeFormatter extends BaseFormatter {
     const block = this.findBlock(ast, 'restrictions');
     if (!block) return null;
 
-    const items = this.extractDontsItems(block);
+    const items = this.restrictionItems(block, (text) => text.replace(/^Never\s+/i, "Don't "));
     if (items.length === 0) return null;
     const content = renderer.renderList(items);
     return (
@@ -1497,33 +1502,5 @@ export class ClaudeFormatter extends BaseFormatter {
 
   private examples(ast: Program, renderer: ConventionRenderer): string | null {
     return this.renderExamplesSection(ast, renderer, this.sectionTitle(ast, renderer, 'examples'));
-  }
-
-  private extractDontsItems(block: Block): string[] {
-    const { content } = block;
-    const transform = (s: string): string => s.replace(/^Never\s+/i, "Don't ");
-
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      return listItems.map((item: Value) => transform(this.valueToString(item)));
-    }
-
-    if (content.type === 'TextContent') {
-      return content.value
-        .trim()
-        .split('\n')
-        .map((line: string) => line.trim().replace(/^-\s*/, ''))
-        .filter((line: string) => line.length > 0)
-        .map(transform);
-    }
-
-    if (content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(content, 'items');
-      if (Array.isArray(itemsArray)) {
-        return itemsArray.map((item: unknown) => transform(this.valueToString(item as Value)));
-      }
-    }
-
-    return [];
   }
 }

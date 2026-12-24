@@ -1,7 +1,6 @@
-import { escapeOutsideCodeSpans } from '../code-spans.js';
+import type { Program, Value } from '@promptscript/core';
 import { trimText } from '../code-fences.js';
-import { bulletList, listItem } from '../list-item.js';
-import type { Block, Program, Value } from '@promptscript/core';
+import { isTextContent } from '@promptscript/core';
 import { BaseFormatter } from '../base-formatter.js';
 import type { ConventionRenderer } from '../convention-renderer.js';
 import type { FormatOptions, FormatterOutput } from '../types.js';
@@ -181,7 +180,7 @@ export class AntigravityFormatter extends BaseFormatter {
         knowledge,
         this.knowledgeFields(ast, knowledge),
         ({ title, items }) => {
-          const list = bulletList(items);
+          const list = this.markdownList(items);
           return title ? `## ${title}\n\n${list}` : list;
         }
       )
@@ -434,8 +433,7 @@ export class AntigravityFormatter extends BaseFormatter {
    */
   private generatePromptWorkflow(name: string, value: Value): FormatterOutput | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    if ('type' in value && (value as Record<string, unknown>)['type'] === 'TextContent')
-      return null;
+    if (isTextContent(value)) return null;
 
     const obj = value as Record<string, Value>;
     if (obj['prompt'] !== true && obj['content'] === undefined) return null;
@@ -483,7 +481,7 @@ export class AntigravityFormatter extends BaseFormatter {
         lines.push(`globs: [${paths.map((p) => `"${this.yamlQuoted(p)}"`).join(', ')}]`);
       }
       lines.push(`description: "${this.yamlQuoted(description)}"`, '---', '');
-      if (content.trim()) lines.push(this.stripAllIndent(this.dedent(content)));
+      if (content.trim()) lines.push(this.normalizeMarkdownForPrettier(this.dedent(content)));
 
       // A guard named after the main rules file would overwrite it, so give the
       // scoped rules their own file instead of dropping them.
@@ -504,7 +502,7 @@ export class AntigravityFormatter extends BaseFormatter {
       '---',
       '',
     ];
-    if (content) lines.push(this.stripAllIndent(this.dedent(content)));
+    if (content) lines.push(this.normalizeMarkdownForPrettier(this.dedent(content)));
     return lines.join('\n');
   }
 
@@ -715,11 +713,12 @@ ${this.stripAllIndent(content)}`;
       // Look for architecture section in text content
       const archMatch = this.extractSectionWithCodeBlock(text, '## Architecture');
       if (archMatch) {
-        const content = trimText(archMatch.replace('## Architecture', ''));
-        // Apply stripAllIndent to normalize content for Prettier compatibility
+        const content = this.sectionBody(archMatch, '## Architecture', (part) =>
+          this.stripAllIndent(part)
+        );
         return `## ${resolveSectionTitle(ast, 'architecture', { defaultTitle: 'Architecture' })}
 
-${this.stripAllIndent(content)}`;
+${content}`;
       }
 
       // Also try explicit architecture property
@@ -770,7 +769,7 @@ ${this.stripAllIndent(content)}`;
     }
 
     if (propertyItems.length > 0) {
-      const list = bulletList(propertyItems);
+      const list = this.markdownList(propertyItems);
       body = body ? `${body}\n\n${list}` : list;
     }
 
@@ -795,7 +794,7 @@ ${body}`;
     // Dynamically iterate over ALL extracted code standards (not just hardcoded keys)
     for (const entry of entries) {
       if (entry.items.length > 0) {
-        subsections.push(`### ${entry.title}\n\n${bulletList(entry.items)}`);
+        subsections.push(`### ${entry.title}\n\n${this.markdownList(entry.items)}`);
       }
     }
 
@@ -822,7 +821,7 @@ ${body}`;
 
     return `## ${resolveSectionTitle(ast, 'git-commits', { defaultTitle: 'Git Commits' })}
 
-${bulletList(items)}`;
+${this.markdownList(items)}`;
   }
 
   /**
@@ -841,18 +840,18 @@ ${bulletList(items)}`;
 
     const custom: string[] = [];
     this.appendGenericStandardItems(custom, configObj, new Set(['eslint', 'viteRoot']));
-    if (custom.length > 0) subsections.push(bulletList(custom));
+    if (custom.length > 0) subsections.push(this.markdownList(custom));
 
     const eslint = configObj['eslint'];
     if (eslint) {
-      const value = this.standardsExtractor.stringify(eslint);
-      subsections.push(`### ESLint\n\n- ESLint: ${value}`);
+      const list = this.markdownList([`ESLint: ${this.standardsExtractor.stringify(eslint)}`]);
+      subsections.push(`### ESLint\n\n${list}`);
     }
 
     const vite = configObj['viteRoot'];
     if (vite) {
-      const value = escapeOutsideCodeSpans(this.standardsExtractor.stringify(vite));
-      subsections.push(`### Vite/Vitest\n\n- Vite root: ${value}`);
+      const list = this.markdownList([`Vite root: ${this.standardsExtractor.stringify(vite)}`]);
+      subsections.push(`### Vite/Vitest\n\n${list}`);
     }
 
     if (subsections.length === 0) return null;
@@ -872,33 +871,26 @@ ${subsections.join('\n\n')}`;
     const props = this.getProps(shortcuts.content);
     if (Object.keys(props).length === 0) return null;
 
-    const lines: string[] = [];
+    const items: string[] = [];
 
     for (const [key, value] of Object.entries(props)) {
       // Skip workflow shortcuts (they get their own files)
       if (this.isWorkflow(value)) continue;
 
       const valueStr =
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        !('type' in value && value.type === 'TextContent')
+        value && typeof value === 'object' && !Array.isArray(value) && !isTextContent(value)
           ? this.shortcutSummary(value)
           : this.valueToString(value);
       // Avoid trailing space when value is empty
-      if (valueStr) {
-        lines.push(listItem(`**${key}**: ${valueStr}`));
-      } else {
-        lines.push(`- **${key}**:`);
-      }
+      items.push(valueStr ? `**${key}**: ${valueStr}` : `**${key}**:`);
     }
 
     // Only return if there are non-workflow commands
-    if (lines.length === 0) return null;
+    if (items.length === 0) return null;
 
     return `## ${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Commands' })}
 
-${lines.join('\n')}`;
+${this.markdownList(items)}`;
   }
 
   /**
@@ -909,14 +901,12 @@ ${lines.join('\n')}`;
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const commandsMatch = this.extractSectionWithCodeBlock(text, '## Development Commands');
+    const commandsMatch = this.knowledgeSection(text, '## Development Commands');
     if (!commandsMatch) return null;
 
-    const content = trimText(commandsMatch.replace('## Development Commands', ''));
-    // Apply stripAllIndent to normalize content for Prettier compatibility
     return `## ${resolveSectionTitle(ast, 'commands', { defaultTitle: 'Development Commands' })}
 
-${this.stripAllIndent(content)}`;
+${this.sectionBody(commandsMatch, '## Development Commands', (part) => this.stripAllIndent(part))}`;
   }
 
   /**
@@ -927,17 +917,17 @@ ${this.stripAllIndent(content)}`;
     if (!knowledge) return null;
 
     const text = this.extractText(knowledge.content);
-    const postMatch = this.extractSectionWithCodeBlock(text, '## Post-Work Verification');
+    const postMatch = this.knowledgeSection(text, '## Post-Work Verification');
     if (!postMatch) return null;
 
     const intro =
       'After completing any code changes, run the following commands to ensure code quality:';
-    const content = trimText(postMatch.replace('## Post-Work Verification', ''));
-    // Apply stripAllIndent to normalize content for Prettier compatibility
+    const content = this.sectionBody(postMatch, '## Post-Work Verification', (part) =>
+      this.stripAllIndent(part)
+    );
     return `## ${resolveSectionTitle(ast, 'post-work', { defaultTitle: 'Post-Work Verification' })}
 
-${intro}
-${this.stripAllIndent(content)}`;
+${this.introduce(intro, content)}`;
   }
 
   /**
@@ -963,7 +953,7 @@ ${this.stripAllIndent(content)}`;
 
     return `## ${resolveSectionTitle(ast, 'documentation', { defaultTitle: 'Documentation' })}
 
-${bulletList(items)}`;
+${this.markdownList(items)}`;
   }
 
   /**
@@ -977,13 +967,13 @@ ${bulletList(items)}`;
     const diag = props['diagrams'];
     if (!diag || typeof diag !== 'object' || Array.isArray(diag)) return null;
 
-    const items = this.diagramGuideItems(diag as Record<string, Value>, escapeOutsideCodeSpans);
+    const items = this.diagramGuideItems(diag as Record<string, Value>);
 
     if (items.length === 0) return null;
 
     return `## ${resolveSectionTitle(ast, 'diagrams', { defaultTitle: 'Diagrams' })}
 
-${bulletList(items)}`;
+${this.markdownList(items)}`;
   }
 
   /**
@@ -1001,52 +991,18 @@ ${bulletList(items)}`;
     const block = this.findBlock(ast, 'restrictions');
     if (!block) return null;
 
-    const items = this.extractRestrictionsItems(block);
+    const items = this.restrictionItems(block, (text) => this.formatRestriction(text));
     if (items.length === 0) return null;
 
     return `## ${resolveSectionTitle(ast, 'restrictions', { defaultTitle: "Don'ts" })}
 
-${bulletList(items)}`;
-  }
-
-  /**
-   * Extract restriction items from block content.
-   */
-  private extractRestrictionsItems(block: Block): string[] {
-    const { content } = block;
-    const listItems = this.getBlockArrayElements(block);
-    if (listItems.length > 0) {
-      return listItems.map((item) => this.formatRestriction(this.valueToString(item)));
-    }
-
-    if (content.type === 'TextContent') {
-      return content.value
-        .trim()
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line) => this.formatRestriction(line.trim()));
-    }
-
-    if (content.type === 'ObjectContent') {
-      const itemsArray = this.getProp(content, 'items');
-      if (Array.isArray(itemsArray)) {
-        return itemsArray.map((item: unknown) =>
-          this.formatRestriction(this.valueToString(item as Value))
-        );
-      }
-    }
-
-    return [];
+${this.markdownList(items)}`;
   }
 
   /**
    * Format restriction text (convert "Never X" to "Don't X").
    */
   private formatRestriction(text: string): string {
-    return text
-      .replace(/^-\s*/, '')
-      .replace(/^"/, '')
-      .replace(/"$/, '')
-      .replace(/^Never\s+/i, "Don't ");
+    return text.replace(/^Never\s+/i, "Don't ");
   }
 }

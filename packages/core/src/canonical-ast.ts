@@ -1340,10 +1340,21 @@ function valueAtPath(content: BlockContent, path: readonly string[]): unknown {
   return target;
 }
 
+/** The first node of each value. */
+function withoutEqual(elements: readonly ArrayElementNode[]): ArrayElementNode[] {
+  const byValue = new Map<string, ArrayElementNode>();
+  for (const element of elements) {
+    const key = JSON.stringify(valueNodeToValue(element.value));
+    if (!byValue.has(key)) byValue.set(key, element);
+  }
+  return [...byValue.values()];
+}
+
 /** Put the nodes of the dash entries in front of the `items` field of this node. */
 function joinEntriesToItems(node: ObjectValueNode, body: BlockBody): ObjectValueNode {
-  const entries = entryElements(body);
   return replaceFields(node, 'items', ({ value, loc }) => {
+    const isMap = value.type === 'ObjectValueNode';
+    const entries = isMap ? withoutEqual(entryElements(body)) : entryElements(body);
     const rest =
       value.type === 'ArrayValueNode'
         ? value.elements

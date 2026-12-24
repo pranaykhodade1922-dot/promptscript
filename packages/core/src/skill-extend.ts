@@ -10,23 +10,11 @@ import type {
   Value,
 } from './types/index.js';
 import { authoredFields, isNodeOfType, isParserNode } from './utils/content-nodes.js';
+import { isFilledMap, listElements, objectFields } from './utils/items-list.js';
 import { deepClone, keepsText, mergeNamedFields, uniqueConcat } from './utils/merge.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** The elements of a list or of a list node of the parser. */
-function listElements(value: unknown): unknown[] | undefined {
-  if (Array.isArray(value)) return value;
-  return isNodeOfType(value, 'ArrayContent') ? value.elements : undefined;
-}
-
-/** The fields of an object, undefined for a list, a text or another node. */
-function objectFields(value: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(value) || listElements(value)) return undefined;
-  if (isNodeOfType(value, 'ObjectContent')) return value.properties;
-  return isParserNode(value) ? undefined : value;
 }
 
 /**
@@ -37,27 +25,17 @@ function objectFields(value: unknown): Record<string, unknown> | undefined {
  */
 export function plainFields({ listItems, properties }: ObjectContent): Record<string, Value> {
   if (!listItems) return properties;
-  return { ...properties, items: [...listItems, ...[properties['items'] ?? []].flat()] };
+  const items = properties['items'] ?? [];
+  // In front of a map equal entries are one, as in a merged list
+  const entries = objectFields(items) ? uniqueConcat(listItems, []) : listItems;
+  return { ...properties, items: [...entries, ...[items].flat()] };
 }
 
-/**
- * The map which stays at the end of `items`, and the entries in front of it. This is a map with
- * fields, or a list which ends with its only map. Only the value counts, not the statement which
- * wrote it, so the order is the same in one file, over an import and after a copy.
- */
-function lastItemsMap(items: unknown): { entries: Value[]; map: Value } | undefined {
-  const list = (Array.isArray(items) ? items : [items]) as Value[];
-  const last = list.at(-1);
-  const isLastMap = Object.keys(objectFields(last) ?? {}).length > 0;
-  if (!isLastMap || list.filter(objectFields).length > 1) return undefined;
-  return { entries: list.slice(0, -1), map: last! };
-}
-
-/** Whether the value at `path` of a block is an object whose `items` ends with a map. */
-function hasLastItemsMap(content: BlockContent, path: readonly string[]): boolean {
+/** Whether the value at `path` of a block is an object whose `items` is a map with fields. */
+function hasItemsMap(content: BlockContent, path: readonly string[]): boolean {
   let value: unknown = content;
   for (const key of path) value = authoredFields(value)?.[key];
-  return lastItemsMap(objectFields(value)?.['items']) !== undefined;
+  return isFilledMap(objectFields(value)?.['items']);
 }
 
 /**
@@ -74,7 +52,7 @@ export function contentToMerge(
   skillContext: boolean
 ): BlockContent {
   if (skillContext) return path.length === 1 ? withoutResolverKeys(ext.content) : ext.content;
-  return ext.content.type === 'ObjectContent' && hasLastItemsMap(base, path)
+  return ext.content.type === 'ObjectContent' && hasItemsMap(base, path)
     ? prepareBlockContentForMerge(ext.canonicalBody, ext.content)
     : ext.content;
 }
@@ -82,30 +60,21 @@ export function contentToMerge(
 /**
  * Merge the object of an `@extend` into a plain value, its dash entries included. Two `items`
  * maps are merged as always, and the entries go in front of the result. Entries without a field
- * `items` go in front of the map at the end of `items` in the target. A list without maps does
- * the same when the target has a list, but it replaces a map.
+ * `items` go in front of the map called `items` in the target.
  *
  * @param merge - Merges the fields into the target
- * @param replaced - The names with a `!`, when lists are joined to the lists of the target
  * @returns what `merge` returns, or the map with the entries
  * @internal Shared by the resolvers.
  */
 export function mergeWithEntries<T extends Value | undefined>(
   target: Value | undefined,
   ext: ObjectContent,
-  merge: (fields: Record<string, Value>) => T,
-  replaced?: ReadonlySet<string>
+  merge: (fields: Record<string, Value>) => T
 ): T {
   const items = isRecord(target) ? target['items'] : undefined;
-  const last = lastItemsMap(items);
-  const { items: added, ...rest } = plainFields(ext);
-  const isEntries = ext.listItems && !Object.hasOwn(ext.properties, 'items');
-  const isListOverList = replaced && !replaced.has('items') && Array.isArray(items);
-  if (last && Array.isArray(added) && !added.some(objectFields) && (isEntries || isListOverList)) {
-    const joined = uniqueConcat([...last.entries, ...added], [last.map]);
-    return { ...(merge(rest) as Record<string, Value>), items: joined } as unknown as T;
-  }
-  if (!ext.listItems || !objectFields(items) || !objectFields(ext.properties['items'])) {
+  const written = ext.properties['items'];
+  const isKept = written === undefined && isFilledMap(items);
+  if (!ext.listItems || !objectFields(items) || !(isKept || objectFields(written))) {
     return merge(plainFields(ext));
   }
   const properties = merge(ext.properties) as Record<string, Value>;

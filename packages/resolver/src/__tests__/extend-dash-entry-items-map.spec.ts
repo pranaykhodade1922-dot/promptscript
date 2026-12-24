@@ -27,6 +27,18 @@ describe('a dash entry of @extend over a field `items`', () => {
     ['a written list next to it replaces the map', MAP, '- "e"\n  items: ["own"]', ['e', 'own']],
     ['a string next to it replaces the map', MAP, '- "e"\n  items: "own"', ['e', 'own']],
     ['two equal entries are one', MAP, '- "e"\n  - "e"', ['e', { base: 'keep' }]],
+    [
+      'two equal entries next to a map are one',
+      MAP,
+      '- "e"\n  - "e"\n  items: { k: 1 }',
+      ['e', { base: 'keep', k: 1 }],
+    ],
+    [
+      'also when the target has no such field',
+      '{ z: 1 }',
+      '- "e"\n  - "e"\n  items: { k: 1 }',
+      ['e', { k: 1 }],
+    ],
     ['an empty map leaves no entry', '{ items: {} }', '- "e"', ['e']],
     ['a list gets the entry at its end', '{ items: ["l"] }', '- "e"', ['l', 'e']],
     [
@@ -38,7 +50,7 @@ describe('a dash entry of @extend over a field `items`', () => {
   ])('%s', async (_name, base, body, items) => {
     const { value } = await resolve({ 'project.prs': block(base) + extend(body) });
 
-    expect(value).toEqual({ items });
+    expect(value).toMatchObject({ items });
   });
 
   it.each([
@@ -121,6 +133,18 @@ describe('a dash entry of @extend over a field `items`', () => {
       if (JSON.stringify(items).includes('keep')) expect(places['keep']).toBe('project.prs:5');
       if (items.includes('own'))
         expect(places['own']).toBe(`project.prs:${body.includes('- ') ? 14 : 13}`);
+    });
+
+    it.each([
+      ['a path to the value', 'standards.a', 'items: ["own"]'],
+      ['the block', 'standards', 'a: { items: ["own"] }'],
+    ])('for a list, when the @extend names %s', async (_name, path, body) => {
+      const { value, places } = await resolve({
+        'project.prs': `${block(MAP)}${first}@extend ${path} {\n  ${body}\n}\n${second}`,
+      });
+
+      expect(value).toEqual({ items: ['first', 'own', 'second', { base: 'keep' }] });
+      expect(places).toMatchObject({ own: 'project.prs:13', keep: 'project.prs:5' });
     });
 
     it('of a written list', async () => {

@@ -2,6 +2,7 @@ import { ErrorCode, PSError } from '../errors/base.js';
 import { ResolveError } from '../errors/resolve.js';
 import type { MixedContent, SourceLocation, TextContent, Value } from '../types/index.js';
 import { authoredFields, isNodeOfType, isParserNode, isReplacedByFields } from './content-nodes.js';
+import { joinItems } from './items-list.js';
 import { isSourceLocation, joinedLocation } from './source-location.js';
 
 /**
@@ -127,7 +128,12 @@ function mergeObjects(
 
     const parentVal = Object.hasOwn(parent, key) ? parent[key] : undefined;
     const keyPath = path === '' ? key : `${path}.${key}`;
-    result[key] = mergeValue(parentVal, childVal, opts, keyPath);
+    // Only an `@extend` has the place of its statement
+    const isItems = key === 'items' && opts.childLoc && opts.arrayStrategy === 'unique';
+    result[key] =
+      isItems && Array.isArray(parentVal) && Array.isArray(childVal)
+        ? deduplicateArray(joinItems(parentVal, childVal))
+        : mergeValue(parentVal, childVal, opts, keyPath);
   }
 
   return repositionNode(parent, result, opts.childLoc);

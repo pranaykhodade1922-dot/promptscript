@@ -115,14 +115,15 @@ Every PromptScript file must have a `@meta` block defining metadata:
 }
 ```
 
-| Field    | Required | Description                          |
-| -------- | -------- | ------------------------------------ |
-| `id`     | Yes      | Unique identifier (string)           |
-| `syntax` | Yes      | PromptScript syntax version (semver) |
-| `org`    | No       | Organization name                    |
-| `team`   | No       | Team name                            |
-| `tags`   | No       | Array of tags                        |
-| `params` | No       | Parameter definitions for templates  |
+| Field         | Required | Description                              |
+| ------------- | -------- | ---------------------------------------- |
+| `id`          | Yes      | Unique identifier (string)               |
+| `syntax`      | Yes      | PromptScript syntax version (semver)     |
+| `org`         | No       | Organization name                        |
+| `team`        | No       | Team name                                |
+| `tags`        | No       | Array of tags                            |
+| `description` | No       | Description, used by `agentsFrontmatter` |
+| `params`      | No       | Parameter definitions for templates      |
 
 ### Parameter Definitions
 
@@ -354,6 +355,7 @@ Control which blocks are imported using the reserved `only` and `exclude` parame
 
 - `only` and `exclude` are mutually exclusive — using both is a validation error (PS021)
 - Values are block type names: `identity`, `context`, `standards`, `knowledge`, `skills`, `shortcuts`, `commands`, `guards`, `restrictions`, `agents`, etc.
+- A name can also be a `"""` text block
 - Unknown block names produce a warning (for forward compatibility)
 - Block filtering does not apply to `@inherit` directives
 
@@ -385,6 +387,7 @@ When importing from a repository or directory that contains multiple skills, con
 
 - `includes` and `excludes` are mutually exclusive — using both is a validation error (PS021)
 - Values are skill names (the keys inside the `@skills` block, matching the skill's frontmatter `name`)
+- A name can also be a `"""` text block
 - If neither is specified, all skills are imported (current behavior)
 - Skill filtering applies to imports that produce a `@skills` block (directory imports, remote repo imports)
 - Can be combined with `only`/`exclude` block filters — they operate at different levels (blocks vs skills within a block)
@@ -450,7 +453,9 @@ The identity block defines who the AI assistant should be.
 
 :::tip[Best Practice]
 Start your `@identity` with "You are..." for consistent output across all formatters.
-Multiline strings are automatically dedented to remove source indentation. Text that starts on the
+Multiline strings are automatically dedented: the indentation that all lines share is removed. A tab
+goes to the next tab stop of four. A line that is deeper keeps the rest, also the first one, so four
+more spaces make an indented code block, and a nested list keeps its levels. Text that starts on the
 line of the opening `"""` is not measured: the common indentation of the lines below it is removed.
 Nested lists and code get flat this way, for example `"""- parent` with its children below. Start them
 on a new line, so the first line counts and the nesting is kept.
@@ -1203,6 +1208,12 @@ under mapping:
   newest release, listed in [Floating Aliases](models.md#floating-aliases), and `inherit` is
   omitted
 
+Each inlined server keeps `url` and `headers` (`http` and `sse`), `command` and
+`args` (`stdio`), `env`, and `enabledTools`, written as `tools`. Variable
+references such as `${TOKEN}` stay as written. A server with `disabled: true` is
+left out. `disabledTools`, `timeoutMs` and the `headers` of a `stdio` server are
+reported with `PS4003` and omitted.
+
 <!-- output:github for="agents-example" file="agents/code-reviewer.md" -->
 
 ```markdown
@@ -1343,6 +1354,11 @@ Targets with their own command sections print `## Development Commands` and `## 
 Verification` there when the section holds a fenced code block. A section ends at the next `## `
 heading which is outside code blocks, indented code and list items. A section without a code block
 stays with the rest of the text.
+
+A named field is written as `Label: text`. When its text has more than one line and starts with a list,
+a code fence, indented code, a heading, a table, a quote, a thematic break or an HTML block such as
+`<div>`, it starts below the label. There is a blank line between them when Markdown needs one. A text
+of one line and other tags, such as `<rules>`, stay behind the label.
 
 In every block, a line that is indented by four columns or more after a blank line is indented code
 and stays as written, also a `#` comment in it. A list or a closed code fence is not taken for
@@ -1626,6 +1642,8 @@ Defines project-local MCP (Model Context Protocol) server configurations. Requir
 | `url`       | Yes\*    | string   | HTTP(S) URL (http/sse only)           |
 | `env`       | No       | object   | Non-secret environment values         |
 
+`headers` must be an object with quoted strings, and `enabledTools` and `disabledTools` lists of quoted strings.
+
 Plaintext values are rejected for secret-bearing environment keys. Current target serializers emit
 string environment values only, so provide credentials through target-native runtime or secret
 management rather than `.prs` source.
@@ -1805,7 +1823,8 @@ themselves.
 | PS046 | warning  | Slots in the system message                                                                                                                                             |
 
 PS045 and PS018 also apply, see [Versions and Diagnostics](language/versions-and-diagnostics.md).
-PS045 skips fenced code blocks, inline code spans and escaped `\{{`.
+PS045 skips fenced code blocks, inline code spans and escaped `\{{`. PS043 and PS045 also skip the
+`= value` default of a field, which no target prints and no prompt composes.
 
 ## @extend Block
 
@@ -1830,6 +1849,31 @@ Modify inherited or existing blocks:
   coverage: 90
 }
 ```
+
+### Extending a List
+
+Dash entries in an `@extend` whose path names a list are added at the end of the list. Entries which
+are there already are not added again:
+
+```promptscript
+@standards {
+  testing: ["Use Vitest"]
+}
+
+@extend standards.testing {
+  - "Cover edge cases"
+}
+```
+
+<!-- playground-link-start -->
+<a href="https://getpromptscript.dev/playground/?s=N4IgZglgNgpgziAXAbVABwIYBcAWSQwAeGAtmrAHRoBOCANCAMYD2AdljO-gMQAEAAiRhYMvDABNxMcbzjNeuCHF5hqGAOZD2vFmWjxebXhCzLmAd1bGruGL3IYAnuurMArq3EAdVoOGjgH15jcUReLwJiMlgIoNlHdgxCMIiARgoANgoABljWAF8fH344EU8ManFlQKsFeCwIVnUw5AiAVTg7ADUTeoiAXR9C1mKiDk9ZMvEKqooOUsb1XhrggFpwkABhZgA3GGpeaXU7RgxOuDz8kHz+hk4sakd8IlJyGCpaEAY92gg2fFS1yAA" target="_blank" rel="noopener noreferrer">
+  <img src="https://img.shields.io/badge/Try_in-Playground-blue?style=flat-square" alt="Try in Playground" />
+</a>
+<!-- playground-link-end -->
+
+This is only for a body with nothing but dash entries. With a text or a field next to them, the new
+value replaces the list. The properties of a skill have their own rules, see
+[Skill Overlays](../guides/skill-overlays.md#append-example).
 
 ### Extending a Text Value
 
@@ -1862,6 +1906,20 @@ makes `NEW` the text. Next to a text with fields, `value` is a field like any ot
 
 This is for `"""` texts. Fields written into a plain string such as `"Use clear names."` replace it.
 An object without fields changes neither of them.
+
+A `"""` text which an `@extend` writes to a new name, a map, a list or a string takes its place. It is
+a text value too, by path and by name, so a later `@extend` adds fields to it or appends to it.
+
+Some values are strings: everything in `@hooks`, `@mcpServers` and `@plugins`, a whole entry,
+`model`, `specModel` and `isolation` in `@agents`, `model`, `context` and the `type` of an input, an
+output or a parameter in `@skills`, `mode`, `workflow` and `steps` in `@shortcuts` and `@commands`,
+and `activation`, `globs`, `glob` and `files` directly in `@guards`. There, a new text written by
+path is a string, and a next text replaces it. A `"""` text by name is read as the string too. Only in
+`@hooks` and `@mcpServers`, write a quoted string.
+
+Where an output writes a value as data, a `"""` text is the same as the string: a parameter of a skill
+with a `SKILL.md`, a value of an MCP server of an agent and the values of a composed phase. A text
+with fields is an object there, with the text as the field `text`.
 
 Some fields can only be text, because an output reads them as one text. Fields written into them are
 an error. This is also so for an entry of these blocks which is a text, such as a skill without
@@ -1896,10 +1954,28 @@ fields already keeps its text and gets the new fields.
 A placeholder such as `{{name}}` or a type name such as `string` cannot hold fields. Written fields
 take its place.
 
-Outside `@skills`, a dash entry of an `@extend` with a path goes to the field `items` of its target.
-When `items` is a map, the entries go in front of it, if the `@extend` has no `"""` text. A list or a
-string written as `items` replaces a map. When `items` is a list which ends with its only map, dash
-entries and a list without maps go in front of that map. This is the same for each form of `@extend`.
+An `@extend` which writes a map to a list `items` merges into the map at the end of that list, when
+it is the only map there and has at least one field. In a list without a map, a `"""` text at the end
+takes the next map or text, also in the values of a skill. This also holds for a list which you wrote
+yourself, such as `items: ["a", { b: "1" }]`. Dash entries and a list without maps go in front of that
+map or text. A list which holds a text of its own goes after a text, so that the texts keep their
+order. Any other list is replaced by a map as usual, for example `items: ["a", {}]`. `items!` replaces
+the whole value. In `@skills`, which has no `!`, use `@override skills.review.metadata.items { ... }`.
+
+Dash entries join the list also when the same statement writes more than them:
+
+- `@extend x.items { - "e" b: "B" }`: the fields go into that map or text. A `"""` text next to the
+  entries does the same.
+- `@extend x { - "e" items: { b: "B" } }`: the map goes into that map or text. A text in `items` goes
+  into that text. Over a list with a map it is an entry of its own, in front of the map.
+
+When `items` is a map with fields, dash entries alone, as in `@extend x { - "e" }`, go in front of it:
+`items` is then a list which ends with the map. A list or a string written as `items` replaces the
+map. When the statement or the value has a `"""` text, the entries stay beside the map.
+
+This also holds for a path: `@extend x.items { c: "C" }` writes into that map or text, and
+`@extend x.items.b { d: "D" }` writes below it. The `items` field of a skill itself, such as
+`skills.review.items`, does not have this rule.
 
 ### Replacing Regular Block Fields
 
@@ -1957,6 +2033,9 @@ When `@extend` targets a skill definition inside `@skills`, properties follow de
 | **Append**        | `references`, `examples`, `requires`                                                                                          |
 | **Shallow merge** | `params`, `inputs`, `outputs`                                                                                                 |
 
+The text at the content path, `@extend skills.<name>.content`, appends to the content the skill has.
+For a skill with a `SKILL.md`, that is its body, or the text an earlier layer replaced it with. See [Skills Found on Disk](../guides/skill-overlays.md#skills-found-on-disk).
+
 ### Reference Negation
 
 Prefix an entry with `!` in an `@extend` block to remove it from the base before appending:
@@ -1992,7 +2071,8 @@ Prevent `@extend` from overriding specific replace-strategy properties:
 </a>
 <!-- playground-link-end -->
 
-`sealed: true` seals all replace-strategy properties. Attempting to override a sealed
+`sealed: true` seals all replace-strategy properties. One name can be written without a list, and a
+name can also be a `"""` text block. Attempting to override a sealed
 property is a compilation error. Append-strategy properties are not affected.
 
 ### Internal Keys
@@ -2758,8 +2838,11 @@ then adds to that replacement. A root override replaces the complete block body:
 
 Root replacements accept regular text, object, array, or mixed block bodies.
 Nested replacements also accept standalone object, string, number, boolean, and
-`null` values. The complete target path must already exist when the operation
-runs. Missing targets and traversal through scalar values are errors.
+`null` values. Over a list, a body with nothing but dash entries is the new list:
+`@override standards.testing { - "Use Vitest" }` writes `["Use Vitest"]`. Over any other
+value, such entries are an object with the field `items`. The complete target path must
+already exist when the operation runs. Missing targets and traversal through scalar values
+are errors.
 
 Operations use declaration order in syntax `1.5.0`. This includes `@inherit`,
 top-level `@use`, local blocks, `@extend`, and `@override`. An `@override` used

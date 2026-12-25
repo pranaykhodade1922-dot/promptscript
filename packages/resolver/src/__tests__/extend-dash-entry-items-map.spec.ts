@@ -67,6 +67,33 @@ describe('a dash entry of @extend over a field `items`', () => {
     expect(places).toMatchObject({ e: 'project.prs:5' });
   });
 
+  it('next to a text keeps the map', async () => {
+    const { value, places } = await resolve({
+      'project.prs': block(MAP) + extend('"""note"""\n  - "e"'),
+    });
+
+    expect(value).toMatchObject({
+      type: 'MixedContent',
+      properties: { items: { base: 'keep' } },
+      listItems: ['e'],
+    });
+    expect(places).toMatchObject({ keep: 'project.prs:5', e: 'project.prs:11' });
+  });
+
+  it('keeps the map of a value in a skill, and its own `items` is replaced', async () => {
+    const skill =
+      '@skills {\n  s: {\n    description: "d"\n    items: { a: "A" }\n    metadata: { items: { b: "B" } }\n  }\n}\n';
+    const { canonicalAst } = await resolvePlaces({
+      'project.prs': `${META}${skill}@extend skills.s.metadata {\n  - "e"\n}\n@extend skills.s {\n  - "f"\n}\n`,
+    });
+
+    const { properties } = canonicalAst.blocks[0]!.content as ObjectContent;
+    expect(properties['s']).toMatchObject({
+      items: ['f'],
+      metadata: { items: ['e', { b: 'B' }] },
+    });
+  });
+
   describe('goes in front of the map', () => {
     const first = extend('- "first"');
     const second = extend('- "second"');
@@ -94,8 +121,8 @@ describe('a dash entry of @extend over a field `items`', () => {
       const line = (text: string): number =>
         (META + files[owner(text)]!).split('\n').findIndex((row) => row.includes(text)) + 1;
       expect(places['keep']).toBe(`${owner('"keep"')}:${line('"keep"')}`);
-      // A single dash entry has the line of its @extend
-      expect(places['first']).toBe(`${owner('"first"')}:${line('"first"') - 1}`);
+      expect(places['first']).toBe(`${owner('"first"')}:${line('"first"')}`);
+      // An entry which joins a list has the line of its @extend
       expect(places['second']).toBe(`${owner('"second"')}:${line('"second"') - 1}`);
     });
 

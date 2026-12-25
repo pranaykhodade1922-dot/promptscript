@@ -6,6 +6,7 @@ import {
   createBlockBody,
   createValueNode,
   type BlockBody,
+  type BlockEntry,
   type ArrayElementNode,
   type BlockContent,
   type ValueNode,
@@ -1248,6 +1249,136 @@ describe('offsetLocation in a joined text', () => {
   });
 });
 
+describe('defaults of fields', () => {
+  const at = (column: number): SourceLocation => ({ file: 'test.prs', line: 2, column });
+  const field = (name: string, value: ValueNode, defaultValue: ValueNode) => ({
+    type: 'ObjectFieldNode' as const,
+    name,
+    value,
+    defaultValue,
+    loc: at(1),
+  });
+  /** The texts of a block with these entries, each with its column. */
+  const visit = (
+    entries: BlockEntry[],
+    excludeProperties: string[] = []
+  ): Array<[string, number]> => {
+    const body = createBlockBody(entries, at(1));
+    const ast: Program = {
+      type: 'Program',
+      uses: [],
+      blocks: [
+        {
+          type: 'Block',
+          name: 'standards',
+          content: blockBodyToContent(body),
+          canonicalBody: body,
+          loc: at(1),
+        },
+      ],
+      extends: [],
+      loc: at(1),
+    };
+    const seen: Array<[string, number]> = [];
+    walkText(ast, (text, loc) => seen.push([text, loc.column]), { excludeProperties });
+    return seen;
+  };
+
+  it('should visit each default once, at its own place', () => {
+    const inner = field('w', createValueNode('c', at(30)), createValueNode('d', at(40)));
+    const value: ValueNode = {
+      type: 'ObjectValueNode',
+      fields: [
+        field('y', createValueNode('a', at(5)), createValueNode('b', at(10))),
+        field('z', createValueNode(1, at(20)), {
+          type: 'ObjectValueNode',
+          fields: [inner],
+          loc: at(25),
+        }),
+      ],
+      loc: at(1),
+    };
+
+    const seen = visit([{ type: 'FieldEntry', name: 'a', value, loc: at(1) }]);
+
+    expect(seen).toEqual([
+      ['a', 5],
+      ['b', 10],
+      ['c', 30],
+      ['d', 40],
+    ]);
+  });
+
+  it('should visit the default of a direct field, also next to a text and a list', () => {
+    const entry = (name: string, column: number): BlockEntry => ({
+      ...field(name, createValueNode(name, at(column)), createValueNode('d', at(column + 5))),
+      type: 'FieldEntry',
+    });
+
+    const seen = visit([
+      { type: 'TextEntry', text: 't', loc: at(2) },
+      entry('y', 10),
+      entry('items', 20),
+      { type: 'ListEntry', value: createValueNode('i', at(30)), loc: at(30) },
+    ]);
+
+    expect(seen).toEqual([
+      ['t', 2],
+      ['y', 10],
+      ['d', 15],
+      ['items', 20],
+      ['d', 25],
+      ['i', 30],
+    ]);
+  });
+
+  it('should tell the callback which texts are in a default', () => {
+    const inner = field('w', createValueNode('c', at(30)), createValueNode('d', at(40)));
+    const body = createBlockBody(
+      [
+        {
+          ...field('y', createValueNode('a', at(5)), {
+            type: 'ObjectValueNode',
+            fields: [inner],
+            loc: at(25),
+          }),
+          type: 'FieldEntry',
+        },
+      ],
+      at(1)
+    );
+    const ast = createTestProgram({
+      blocks: [
+        {
+          type: 'Block',
+          name: 'standards',
+          content: blockBodyToContent(body),
+          canonicalBody: body,
+          loc: at(1),
+        },
+      ],
+    });
+    const seen: Array<[string, boolean]> = [];
+
+    walkText(ast, (text, _loc, inDefault) => seen.push([text, inDefault === true]));
+
+    expect(seen).toEqual([
+      ['a', false],
+      ['c', true],
+      ['d', true],
+    ]);
+  });
+
+  it('should not visit the default of an excluded field', () => {
+    const entry: BlockEntry = {
+      ...field('y', createValueNode('b', at(5)), createValueNode('c', at(10))),
+      type: 'FieldEntry',
+    };
+
+    expect(visit([entry], ['y'])).toEqual([]);
+  });
+});
+
 describe('a part made by filling another one', () => {
   const written = { file: 'b.prs', line: 3, column: 1 };
   // "{{p}} x" with a value of two lines for p
@@ -1284,5 +1415,86 @@ describe('a part made by filling another one', () => {
     const loc = { file: 'a.prs', line: 1, column: 1, [TEXT_PARTS]: [later] };
 
     expect(offsetLocation(loc, later.text, 0)).toMatchObject({ line: 3, column: 1 });
+  });
+
+  describe('walkText on the copies of required guards', () => {
+    const defaultLoc: SourceLocation = { file: 'test.prs', line: 1, column: 1 };
+
+    const textsOfA = (items: unknown): string[] => {
+      const properties = {
+        a: { content: 'A', requires: ['b', 'c'], __resolvedRequires: items },
+        b: { content: { type: 'TextContent', value: 'B', loc: defaultLoc } },
+        c: {},
+      };
+      const texts: string[] = [];
+      const ast = createTestProgram({
+        blocks: [
+          {
+            type: 'Block',
+            name: 'guards',
+            loc: defaultLoc,
+            content: { type: 'ObjectContent', properties, loc: defaultLoc },
+          },
+        ],
+      } as unknown as Partial<Program>);
+      walkText(ast, (text) => texts.push(text));
+      return texts;
+    };
+    const without = textsOfA([]);
+
+    it.each([
+      ['the text of a guard', { name: 'b', content: 'B' }],
+      ['the empty text of a guard without content', { name: 'c', content: '' }],
+    ])('skips a copy of %s', (_case, item) => {
+      expect(textsOfA([item])).toEqual(without);
+    });
+
+    it.each([
+      ['another text than the guard has', { name: 'b', content: 'other' }],
+      ['the name of no guard', { name: 'constructor', content: 'other' }],
+      ['another field', { name: 'b', content: 'B', note: 'other' }],
+    ])('walks an item with %s', (_case, item) => {
+      expect(textsOfA([item]).length).toBeGreaterThan(without.length);
+    });
+
+    it('walks the name of a copy which no guard requires', () => {
+      const texts = textsOfA([{ name: 'a', content: 'A' }]);
+
+      expect(texts.filter((text) => text === 'a')).toHaveLength(1);
+      expect(texts.filter((text) => text === 'A')).toHaveLength(1);
+    });
+
+    it('walks a required name once, in the list which names it', () => {
+      const texts = textsOfA([{ name: 'b', content: 'B' }]);
+
+      expect(texts.filter((text) => text === 'b')).toHaveLength(1);
+    });
+
+    it.each(['guards', 'skills'])('walks an entry of @%s which is named __proto__', (block) => {
+      const entry = { content: 'under a special name', resources: [] };
+      const ast = createTestProgram({
+        blocks: [
+          {
+            type: 'Block',
+            name: block,
+            loc: defaultLoc,
+            content: {
+              type: 'ObjectContent',
+              properties: Object.fromEntries([['__proto__', entry]]),
+              loc: defaultLoc,
+            },
+          },
+        ],
+      } as unknown as Partial<Program>);
+      const texts: string[] = [];
+
+      walkText(ast, (text) => texts.push(text), { skipSkillResources: true });
+
+      expect(texts).toContain('under a special name');
+    });
+
+    it('walks an item which is a text', () => {
+      expect(textsOfA(['other'])).toContain('other');
+    });
   });
 });

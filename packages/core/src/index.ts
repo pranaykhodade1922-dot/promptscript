@@ -19,6 +19,7 @@ export * from './errors/index.js';
 
 // Utilities
 export * from './utils/index.js';
+export * from './import-reference.js';
 
 // Logger
 export * from './logger.js';
@@ -33,7 +34,6 @@ export * from './skill-references.js';
 export * from './skill-internal-keys.js';
 export * from './shortcut-extend.js';
 export * from './skill-extend.js';
-export * from './value-content.js';
 export * from './guard-requires.js';
 export * from './value-fields.js';
 export * from './provenance-files.js';
@@ -80,3 +80,4 @@ export * from './output-resources.js';
 
 // Composed skill rendering
 export * from './skill-phase.js';
+export * from './skill-composition.js';

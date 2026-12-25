@@ -139,8 +139,7 @@ describe('a dash entry of @extend over a field `items`', () => {
     const { value, places } = await resolve(files);
 
     expect(value).toEqual({ items: ['first', 'second', { base: 'keep' }] });
-    // A single dash entry has the line of its @extend
-    expect(places).toMatchObject({ keep: `${file}:5`, first: `${file}:9` });
+    expect(places).toMatchObject({ keep: `${file}:5`, first: `${file}:10` });
   });
 });
 

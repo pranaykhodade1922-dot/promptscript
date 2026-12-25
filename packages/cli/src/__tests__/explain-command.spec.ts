@@ -63,7 +63,7 @@ const LOC = { file: '/project/test.prs', line: 1, column: 1 };
 
 function makeResolvedAst(skillsProperties: Record<string, unknown>) {
   return {
-    ast: {
+    canonicalAst: {
       type: 'Program',
       loc: LOC,
       uses: [],
@@ -143,7 +143,7 @@ describe('commands/explain', () => {
   it('should show text provenance and related diagnostics', async () => {
     const overlayLoc = { file: '/project/overlay.prs', line: 2, column: 1, offset: 20 };
     mockResolve.mockResolvedValue({
-      ast: {
+      canonicalAst: {
         type: 'Program',
         loc: LOC,
         uses: [],
@@ -373,7 +373,7 @@ describe('commands/explain', () => {
       history: [],
     });
     mockResolve.mockResolvedValue({
-      ast,
+      canonicalAst: ast,
       sources: ['/project/test.prs'],
       provenance: {
         version: 1,
@@ -506,7 +506,7 @@ describe('commands/explain', () => {
 
   it('should report resolution failures and configuration errors', async () => {
     mockResolve.mockResolvedValue({
-      ast: null,
+      canonicalAst: null,
       sources: [],
       errors: [{ message: 'Parse error' }],
       provenance: { version: 1, entry: '/project/test.prs', entries: [] },
@@ -551,6 +551,53 @@ describe('commands/explain', () => {
     expect(process.exitCode).toBe(1);
     const parsed = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0]![0]);
     expect(parsed.diagnostics[0].message).toBe('Failed to resolve sub-skill');
+  });
+
+  describe('with an error of the resolver', () => {
+    const error = {
+      message: 'Bad extension in /project/a.prs',
+      location: { file: '/project/a.prs', line: 3, column: 1 },
+    };
+    const printedErrors = (): string =>
+      vi
+        .mocked(console.error)
+        .mock.calls.map(([line]) => String(line))
+        .join('\n');
+
+    it('should print it when the path is not found', async () => {
+      mockResolve.mockResolvedValue({ ...makeResolvedAst({}), errors: [error] });
+
+      const { explainCommand } = await import('../commands/explain.js');
+      await explainCommand('skills.missing', { cwd: '/project', format: 'json' });
+
+      expect(process.exitCode).toBe(1);
+      expect(console.log).not.toHaveBeenCalled();
+      expect(printedErrors()).toMatch(
+        /Path 'skills\.missing' not found.*\n.*Bad extension in \.\/a\.prs\n +at a\.prs:3:1$/
+      );
+    });
+
+    it('should print its place when it stops the resolver', async () => {
+      mockResolve.mockRejectedValue(Object.assign(new Error(error.message), error));
+
+      const { explainCommand } = await import('../commands/explain.js');
+      await explainCommand('skills', { cwd: '/project', absolutePaths: true });
+
+      expect(process.exitCode).toBe(1);
+      expect(printedErrors()).toMatch(
+        /Explain failed: Bad extension in \/project\/a\.prs\n +at \/project\/a\.prs:3:1$/
+      );
+    });
+
+    it('should print its place when nothing is resolved', async () => {
+      mockResolve.mockResolvedValue({ canonicalAst: null, sources: [], errors: [error] });
+
+      const { explainCommand } = await import('../commands/explain.js');
+      await explainCommand('skills', { cwd: '/project' });
+
+      expect(process.exitCode).toBe(1);
+      expect(printedErrors()).toMatch(/Resolution failed\n.*Bad extension.*\n +at a\.prs:3:1$/);
+    });
   });
 
   it('should index string values for numeric path tokens', async () => {
@@ -611,4 +658,28 @@ describe('commands/explain', () => {
     const parsed = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0]![0]);
     expect(parsed.entries[0].value).toBe('[object Object]');
   });
+
+  it.each(['json', 'text'] as const)(
+    'does not print the data of the resolver on a skill in %s format',
+    async (format) => {
+      mockResolve.mockResolvedValue(
+        makeResolvedAst({
+          demo: {
+            description: 'd',
+            __baseSource: '/project/test.prs',
+            __layerTrace: [{ property: 'description' }],
+            __rawFrontmatter: 'name: demo',
+            metadata: { __mine: 'kept' },
+          },
+        })
+      );
+
+      const { explainCommand } = await import('../commands/explain.js');
+      await explainCommand('skills', { format });
+
+      const output = vi.mocked(console.log).mock.calls.flat().join('\n');
+      expect(output).toContain('__mine');
+      expect(output).not.toMatch(/__(baseSource|layerTrace|rawFrontmatter)/);
+    }
+  );
 });
